@@ -81,7 +81,7 @@ static void task(void*) {
     if (s_otaPct >= 0) display::showOtaProgress(s_otaPct);
     else if (s_showPasskey) display::showPasskey(s_passkey);
     else if (millis() < s_msgUntil) display::showMessage(s_msg1, s_msg2);
-    else if (s.mode == PowerMode::Setup && s_hasSetup) display::showSetup(s_setup);
+    else if (s.mode == PowerMode::Setup && s_hasSetup) display::showSetup(s_setup, (millis() / 4000) % 2 == 1);
     else display::render(s_screen, s);
   }
 }

@@ -1,6 +1,7 @@
 #include "display.h"
 
 #include <U8g2lib.h>
+#include <qrcode.h>  // ESP-IDF espressif/qrcode component, bundled with Arduino core 3
 #include <time.h>
 
 namespace display {
@@ -85,18 +86,58 @@ void render(Screen screen, const Status& s) {
   u8g2.sendBuffer();
 }
 
-void showSetup(const SetupInfo& info) {
+// Wi-Fi join QR (WIFI:S:<ssid>;T:WPA;P:<pass>;;). The encoder calls back synchronously, so a static
+// origin is enough to pass the drawing position.
+static int s_qrX = 0, s_qrY = 0, s_qrScale = 2;
+
+static void drawQr(esp_qrcode_handle_t qr) {
+  int size = esp_qrcode_get_size(qr);
+  s_qrScale = (64 / size) >= 2 ? 2 : 1;
+  int px = size * s_qrScale;
+  s_qrY = (64 - px) / 2;
+  s_qrX = 128 - px - s_qrY;
+  u8g2.setDrawColor(1);
+  u8g2.drawBox(s_qrX - 2, s_qrY - 2, px + 4, px + 4);  // light quiet zone (OLED: lit = white)
+  u8g2.setDrawColor(0);
+  for (int y = 0; y < size; y++)
+    for (int x = 0; x < size; x++)
+      if (esp_qrcode_get_module(qr, x, y)) u8g2.drawBox(s_qrX + x * s_qrScale, s_qrY + y * s_qrScale, s_qrScale, s_qrScale);
+  u8g2.setDrawColor(1);
+}
+
+static String escapeWifi(const char* in) {  // the WIFI: format reserves \ ; , : "
+  String out;
+  for (const char* p = in; *p; p++) {
+    if (strchr("\\;,:\"", *p)) out += '\\';
+    out += *p;
+  }
+  return out;
+}
+
+void showSetup(const SetupInfo& info, bool qrPage) {
   u8g2.clearBuffer();
   u8g2.setFont(u8g2_font_6x10_tf);
-  u8g2.drawStr(0, 9, "SETUP - join WiFi:");
-  u8g2.drawStr(0, 21, info.ssid);
   char buf[32];
-  snprintf(buf, sizeof buf, "pass: %s", info.pass);
-  u8g2.drawStr(0, 33, buf);
-  u8g2.drawStr(0, 45, "open 192.168.4.1");
-  snprintf(buf, sizeof buf, "or app: %s", info.bleName);
-  u8g2.drawStr(0, 57, buf);
-  // TODO(Phase 6): draw a WiFi QR code (WIFI:S:<ssid>;T:WPA;P:<pass>;;) on the right half.
+  if (qrPage) {
+    String text = "WIFI:S:" + escapeWifi(info.ssid) + ";T:WPA;P:" + escapeWifi(info.pass) + ";;";
+    esp_qrcode_config_t cfg = {drawQr, 4, ESP_QRCODE_ECC_LOW};
+    if (esp_qrcode_generate(&cfg, text.c_str()) != ESP_OK) {
+      u8g2.drawStr(0, 30, "QR failed");
+    }
+    u8g2.drawStr(0, 10, "SETUP");
+    u8g2.drawStr(0, 26, "Scan to");
+    u8g2.drawStr(0, 37, "join the");
+    u8g2.drawStr(0, 48, "feeder");
+    u8g2.drawStr(0, 59, "WiFi");
+  } else {
+    u8g2.drawStr(0, 9, "SETUP - join WiFi:");
+    u8g2.drawStr(0, 21, info.ssid);
+    snprintf(buf, sizeof buf, "pass: %s", info.pass);
+    u8g2.drawStr(0, 33, buf);
+    u8g2.drawStr(0, 45, "open 192.168.4.1");
+    snprintf(buf, sizeof buf, "or app: %s", info.bleName);
+    u8g2.drawStr(0, 57, buf);
+  }
   u8g2.sendBuffer();
 }
 

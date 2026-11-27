@@ -16,7 +16,7 @@ struct SetupInfo {
 
 void begin();                                  // Wire must already be started
 void render(Screen screen, const Status& s);
-void showSetup(const SetupInfo& info);
+void showSetup(const SetupInfo& info, bool qrPage);  // text page / Wi-Fi QR page (GUI alternates them)
 void showMessage(const char* line1, const char* line2 = nullptr);
 void showPasskey(uint32_t passkey);
 void showOtaProgress(uint8_t pct);
