@@ -272,6 +272,10 @@ static void routes() {
   });
   s_server.addHandler(setTime);
 
+  // Generic command endpoint: body = {"cmd": ..., "args": {...}} (protocol.md §1 "Commands").
+  s_server.addHandler(new AsyncCallbackJsonWebHandler("/api/command", [](AsyncWebServerRequest* req, JsonVariant& body) {
+    runCommand(req, body.as<JsonVariantConst>());
+  }));
   jsonCommand("/api/feed", "feed");
   jsonCommand("/api/mode", "set_mode");
   jsonCommand("/api/ota/start", "ota_start");
@@ -309,7 +313,7 @@ static void routes() {
         if (final) Update.end(true);
       });
 
-  // TODO(Phase 14): POST /api/cloud {url, code} -> cloud::claim()
+  jsonCommand("/api/cloud", "cloud_claim");  // {url, code}: pairing runs in the background
 
   // Static React app (single gzipped file). serveStatic picks index.html.gz automatically.
   s_server.serveStatic("/", LittleFS, "/www/").setDefaultFile("index.html").setCacheControl("no-cache");

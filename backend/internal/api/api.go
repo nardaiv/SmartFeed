@@ -523,13 +523,21 @@ func (s *Server) handleDeviceFrame(ctx context.Context, c *websocket.Conn, d sto
 			go s.notify.Send(context.Background(), d.OwnerID, *m)
 		}
 	case "logs":
+		// Backlog upload: insert (idempotent), then ack the cursor so the device advances it.
 		var batch struct {
+			Cursor  int64             `json:"cursor"`
 			Records []store.Telemetry `json:"records"`
 		}
-		json.Unmarshal(f.D, &batch)
+		if json.Unmarshal(f.D, &batch) != nil {
+			return
+		}
 		if err := s.store.InsertTelemetry(ctx, d.ID, batch.Records); err != nil {
 			slog.Error("telemetry insert", "err", err)
+			return // no ack: the device resends the batch
 		}
+		ack, _ := json.Marshal(map[string]int64{"cursor": batch.Cursor})
+		frame, _ := json.Marshal(hub.Frame{T: "logs_ack", D: ack})
+		c.Write(ctx, websocket.MessageText, frame)
 	case "ack":
 		s.hub.ResolveAck(d.ID, f.D)
 	}

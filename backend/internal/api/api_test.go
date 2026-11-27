@@ -89,6 +89,15 @@ func TestPairAndRelay(t *testing.T) {
 	defer dev.CloseNow()
 	dev.Write(ctx, websocket.MessageText, []byte(`{"t":"status","d":{"bowl_g":12.5,"hopper_pct":60,"feeder":"idle"}}`))
 
+	// Backlog upload: the server stores the batch and acks the cursor.
+	dev.Write(ctx, websocket.MessageText, []byte(`{"t":"logs","d":{"cursor":1795050600,"records":[`+
+		`{"ts":1795050000,"bowl_g":0,"hopper_mm":100,"vbat_mv":4100,"type":"sample","unsynced":false,"eco":false},`+
+		`{"ts":1795050600,"bowl_g":24,"hopper_mm":102,"vbat_mv":4100,"type":"sample","unsynced":false,"eco":false}]}}`))
+	_, ackData, err := dev.Read(ctx)
+	if err != nil || !strings.Contains(string(ackData), `"logs_ack"`) || !strings.Contains(string(ackData), "1795050600") {
+		t.Fatalf("logs_ack: %s %v", ackData, err)
+	}
+
 	// Feeder answers every command with an ack.
 	go func() {
 		for {
@@ -127,6 +136,14 @@ func TestPairAndRelay(t *testing.T) {
 	if code := post(t, user, ts.URL+"/api/v1/devices/pf-test/commands", map[string]any{"cmd": "feed", "args": map[string]any{"grams": 20}}, &ack); code != 200 || ack["ok"] != true {
 		t.Fatalf("command: %d %v", code, ack)
 	}
+	var tel []map[string]any
+	res, _ := user.Get(ts.URL + "/api/v1/devices/pf-test/telemetry?from=1795000000&to=1795100000")
+	json.NewDecoder(res.Body).Decode(&tel)
+	res.Body.Close()
+	if len(tel) != 2 || tel[1]["bowl_g"] != 24.0 {
+		t.Fatalf("telemetry = %v", tel)
+	}
+
 	// Local-only commands are refused remotely.
 	if code := post(t, user, ts.URL+"/api/v1/devices/pf-test/commands", map[string]any{"cmd": "factory_reset"}, nil); code != 403 {
 		t.Fatalf("factory_reset should be forbidden remotely, got %d", code)

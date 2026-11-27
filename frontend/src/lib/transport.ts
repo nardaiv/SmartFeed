@@ -79,20 +79,9 @@ export class LocalTransport implements Transport {
     }).then(json<Config>);
   }
   command(c: Command) {
-    // Every command goes over the generic WS-compatible path: map the common ones to REST.
-    const rest: Record<string, string> = { feed: "/api/feed", set_mode: "/api/mode", ota_start: "/api/ota/start" };
-    const path = rest[c.cmd];
-    if (path) {
-      return localFetch(`${this.base}${path}`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(c.args ?? {}),
-      }).then(json<Ack>);
-    }
-    if (c.cmd === "set_time") {
-      return localFetch(`${this.base}/api/time`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(c.args),
-      }).then(json<Ack>);
-    }
-    return localFetch(`${this.base}/api/${c.cmd}`, { method: "POST" }).then(json<Ack>);
+    return localFetch(`${this.base}/api/command`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(c),
+    }).then(json<Ack>);
   }
   async logDays() { return (await localFetch(`${this.base}/api/logs`).then(json<{ days: string[] }>)).days; }
   async logs(from: number, to: number) {
