@@ -1,0 +1,52 @@
+package dev.petfeeder.app.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import dev.petfeeder.app.model.ScheduleSlot
+
+private val timeRe = Regex("""^([01]\d|2[0-3]):[0-5]\d$""")
+
+@Composable
+fun ScheduleScreen(vm: FeederViewModel, ui: UiState, modifier: Modifier) {
+    val slots = remember(ui.config) { mutableStateListOf<ScheduleSlot>().apply { addAll(ui.config?.schedule.orEmpty()) } }
+    val valid = slots.all { timeRe.matches(it.time) && it.grams in 1.0..200.0 }
+    Column(modifier.padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Feeding schedule", style = MaterialTheme.typography.headlineSmall)
+        Text("Runs on the feeder's own clock, even with Wi-Fi and Bluetooth off (ECO).", style = MaterialTheme.typography.bodySmall)
+        slots.forEachIndexed { i, s ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(s.time, { slots[i] = s.copy(time = it) }, label = { Text("Time") }, singleLine = true,
+                    isError = !timeRe.matches(s.time), modifier = Modifier.width(100.dp))
+                OutlinedTextField(if (s.grams == 0.0) "" else s.grams.toInt().toString(),
+                    { slots[i] = s.copy(grams = it.toDoubleOrNull() ?: 0.0) }, label = { Text("Grams") }, singleLine = true,
+                    modifier = Modifier.width(90.dp))
+                Switch(s.enabled, { slots[i] = s.copy(enabled = it) })
+                TextButton(onClick = { slots.removeAt(i) }) { Text("Remove") }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = {
+                slots += ScheduleSlot((slots.maxOfOrNull { it.id } ?: 0) + 1, "12:00", 30.0)
+            }, enabled = slots.size < 8) { Text("Add") }
+            Button(onClick = { vm.saveSchedule(slots.sortedBy { it.time }) }, enabled = valid) { Text("Save") }
+        }
+    }
+}

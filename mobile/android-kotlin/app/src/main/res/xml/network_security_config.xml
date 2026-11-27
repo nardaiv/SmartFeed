@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cleartext only matters for the feeder on the LAN; GitHub and the cloud server are HTTPS anyway. -->
+<network-security-config xmlns:tools="http://schemas.android.com/tools">
+    <!-- A LAN IP can't be listed as a domain, so cleartext is allowed globally. -->
+    <base-config cleartextTrafficPermitted="true" tools:ignore="InsecureBaseConfiguration" />
+</network-security-config>
