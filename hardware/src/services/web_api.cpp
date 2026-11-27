@@ -1,0 +1,243 @@
+#include "web_api.h"
+
+#include <AsyncJson.h>
+#include <ESPAsyncWebServer.h>
+#include <LittleFS.h>
+#include <Update.h>
+#include <WiFi.h>
+
+#include "core/json_codec.h"
+#include "services/commands.h"
+#include "services/network.h"
+#include "services/ota.h"
+#include "services/storage.h"
+#include "services/timekeeper.h"
+
+namespace webapi {
+
+static AsyncWebServer s_server(80);
+static AsyncWebSocket s_ws("/ws");
+static PowerMode s_mode = PowerMode::Normal;
+static uint32_t s_lastBroadcast = 0;
+
+static void sendJson(AsyncWebServerRequest* req, int code, const JsonDocument& doc) {
+  String out;
+  serializeJson(doc, out);
+  req->send(code, "application/json", out);
+}
+
+static void sendError(AsyncWebServerRequest* req, int code, const char* msg) {
+  JsonDocument d;
+  d["ok"] = false;
+  d["error"] = msg;
+  sendJson(req, code, d);
+}
+
+// TODO(Phase 6): PIN -> session token. Until a PIN is set, the LAN is trusted (easy setup).
+static bool authorized(AsyncWebServerRequest*) { return true; }
+
+static void runCommand(AsyncWebServerRequest* req, JsonVariantConst cmd) {
+  if (!authorized(req)) return sendError(req, 401, "unauthorized");
+  JsonDocument ack;
+  commands::execute(cmd, FeedSource::Web, true, ack.to<JsonObject>());
+  sendJson(req, ack["ok"] ? 200 : 400, ack);
+}
+
+// Wraps a body-less POST into a command, e.g. POST /api/tare -> {"cmd":"tare"}
+static void simpleCommand(const char* path, const char* name) {
+  s_server.on(path, HTTP_POST, [name](AsyncWebServerRequest* req) {
+    JsonDocument cmd;
+    cmd["cmd"] = name;
+    runCommand(req, cmd.as<JsonVariantConst>());
+  });
+}
+
+// JSON-body POST/PUT -> command with args = body
+static void jsonCommand(const char* path, const char* name) {
+  auto* h = new AsyncCallbackJsonWebHandler(path, [name](AsyncWebServerRequest* req, JsonVariant& body) {
+    JsonDocument cmd;
+    cmd["cmd"] = name;
+    cmd["args"] = body;
+    runCommand(req, cmd.as<JsonVariantConst>());
+  });
+  s_server.addHandler(h);
+}
+
+static void onWsEvent(AsyncWebSocket*, AsyncWebSocketClient* client, AwsEventType type, void* arg, uint8_t* data,
+                      size_t len) {
+  if (type == WS_EVT_CONNECT) {
+    client->text(codec::frame("status", [](JsonObject d) { codec::status(d, app::snapshot()); }));
+  } else if (type == WS_EVT_DATA) {
+    auto* info = static_cast<AwsFrameInfo*>(arg);
+    if (!(info->final && info->index == 0 && info->len == len && info->opcode == WS_TEXT)) return;
+    JsonDocument in;
+    if (deserializeJson(in, data, len)) return;
+    if (strcmp(in["t"] | "", "cmd") != 0) return;
+    JsonDocument ack;
+    commands::execute(in["d"], FeedSource::Web, true, ack.to<JsonObject>());
+    client->text(codec::frame("ack", [&](JsonObject d) { d.set(ack.as<JsonObjectConst>()); }));
+  }
+}
+
+static void routes() {
+  s_server.on("/api/info", HTTP_GET, [](AsyncWebServerRequest* req) {
+    JsonDocument d;
+    codec::info(d.to<JsonObject>());
+    sendJson(req, 200, d);
+  });
+
+  s_server.on("/api/status", HTTP_GET, [](AsyncWebServerRequest* req) {
+    JsonDocument d;
+    codec::status(d.to<JsonObject>(), app::snapshot());
+    sendJson(req, 200, d);
+  });
+
+  s_server.on("/api/config", HTTP_GET, [](AsyncWebServerRequest* req) {
+    JsonDocument d;
+    storage::configToJson(storage::config(), d.to<JsonObject>());
+    sendJson(req, 200, d);
+  });
+
+  auto* putConfig = new AsyncCallbackJsonWebHandler("/api/config", [](AsyncWebServerRequest* req, JsonVariant& body) {
+    if (!authorized(req)) return sendError(req, 401, "unauthorized");
+    storage::Config c = storage::config();
+    String err;
+    if (!storage::configFromJson(body, c, err)) return sendError(req, 400, err.c_str());
+    if (!storage::saveConfig(c)) return sendError(req, 500, "save failed");
+    JsonDocument d;
+    storage::configToJson(c, d.to<JsonObject>());
+    sendJson(req, 200, d);
+  });
+  putConfig->setMethod(HTTP_PUT | HTTP_POST);
+  s_server.addHandler(putConfig);
+
+  // Raw logs for client-side analytics. ?day=YYYYMMDD (UTC) -> 16-byte binary records.
+  // TODO(Phase 5): ?from=&to= range + format=ndjson.
+  s_server.on("/api/logs", HTTP_GET, [](AsyncWebServerRequest* req) {
+    if (!req->hasParam("day")) {
+      // list available days
+      JsonDocument d;
+      JsonArray days = d["days"].to<JsonArray>();
+      File dir = LittleFS.open("/logs");
+      for (File f = dir.openNextFile(); f; f = dir.openNextFile()) {
+        String n = f.name();
+        if (n.endsWith(".bin")) days.add(n.substring(0, 8));
+        f.close();
+      }
+      d["record_size"] = sizeof(LogRecord);
+      return sendJson(req, 200, d);
+    }
+    String path = "/logs/" + req->getParam("day")->value() + ".bin";
+    if (!LittleFS.exists(path)) return sendError(req, 404, "no data");
+    req->send(LittleFS, path, "application/octet-stream");
+  });
+
+  s_server.on("/api/events", HTTP_GET, [](AsyncWebServerRequest* req) {
+    if (!LittleFS.exists("/logs/events.ndjson")) return req->send(200, "application/x-ndjson", "");
+    req->send(LittleFS, "/logs/events.ndjson", "application/x-ndjson");
+  });
+
+  s_server.on("/api/wifi/scan", HTTP_GET, [](AsyncWebServerRequest* req) {
+    req->send(200, "application/json", network::scanJson());  // TODO: async scan (blocks ~2 s)
+  });
+
+  auto* wifi = new AsyncCallbackJsonWebHandler("/api/wifi", [](AsyncWebServerRequest* req, JsonVariant& body) {
+    if (!authorized(req)) return sendError(req, 401, "unauthorized");
+    if (!network::saveCredentials(body["ssid"] | "", body["pass"] | "")) return sendError(req, 400, "ssid required");
+    JsonDocument d;
+    d["ok"] = true;
+    d["next"] = "rebooting to NORMAL mode";
+    sendJson(req, 200, d);
+    // TODO(Phase 6): test the STA connection before committing, report result over WS.
+    JsonDocument cmd;
+    cmd["cmd"] = "reboot";
+    JsonDocument ack;
+    commands::execute(cmd.as<JsonVariantConst>(), FeedSource::Web, true, ack.to<JsonObject>());
+  });
+  s_server.addHandler(wifi);
+
+  auto* setTime = new AsyncCallbackJsonWebHandler("/api/time", [](AsyncWebServerRequest* req, JsonVariant& body) {
+    JsonDocument cmd;
+    cmd["cmd"] = "set_time";
+    cmd["args"]["epoch"] = body["epoch"];
+    runCommand(req, cmd.as<JsonVariantConst>());
+  });
+  s_server.addHandler(setTime);
+
+  jsonCommand("/api/feed", "feed");
+  jsonCommand("/api/mode", "set_mode");
+  jsonCommand("/api/ota/start", "ota_start");
+  simpleCommand("/api/tare", "tare");
+  simpleCommand("/api/reboot", "reboot");
+
+  s_server.on("/api/ota/check", HTTP_POST, [](AsyncWebServerRequest* req) {
+    JsonDocument d;
+    ota::lastCheck(d.to<JsonObject>());
+    if (!ota::busy()) ota::checkAsync();  // result arrives over WS as {"t":"ota",...}
+    sendJson(req, 200, d);
+  });
+
+  // Manual firmware upload (works with no internet): multipart field "firmware".
+  s_server.on(
+      "/api/ota/upload", HTTP_POST,
+      [](AsyncWebServerRequest* req) {
+        bool ok = !Update.hasError();
+        JsonDocument d;
+        d["ok"] = ok;
+        if (!ok) d["error"] = Update.errorString();
+        sendJson(req, ok ? 200 : 500, d);
+        if (ok) {
+          JsonDocument cmd;
+          cmd["cmd"] = "reboot";
+          JsonDocument ack;
+          commands::execute(cmd.as<JsonVariantConst>(), FeedSource::Web, true, ack.to<JsonObject>());
+        }
+      },
+      [](AsyncWebServerRequest* req, const String& filename, size_t index, uint8_t* data, size_t len, bool final) {
+        if (!authorized(req)) return;
+        if (index == 0) Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH);
+        if (Update.write(data, len) != len) Update.printError(Serial);
+        if (final) Update.end(true);
+      });
+
+  // TODO(Phase 14): POST /api/cloud {url, code} -> cloud::claim()
+
+  // Static React app (single gzipped file). serveStatic picks index.html.gz automatically.
+  s_server.serveStatic("/", LittleFS, "/www/").setDefaultFile("index.html").setCacheControl("no-cache");
+
+  s_server.onNotFound([](AsyncWebServerRequest* req) {
+    if (req->url().startsWith("/api/")) return sendError(req, 404, "not found");
+    if (s_mode == PowerMode::Setup || s_mode == PowerMode::Safe) {
+      // Captive portal: phones probe e.g. /generate_204; redirect them to our setup page.
+      return req->redirect("http://" + WiFi.softAPIP().toString() + "/");
+    }
+    req->redirect("/");  // SPA fallback
+  });
+}
+
+void begin(PowerMode mode) {
+  s_mode = mode;
+  s_ws.onEvent(onWsEvent);
+  s_server.addHandler(&s_ws);
+  routes();
+  DefaultHeaders::Instance().addHeader("Access-Control-Allow-Origin", "*");  // dev: Vite on a laptop
+  s_server.begin();
+
+  app::addEventListener([](const AppEvent& e) {
+    broadcast(codec::frame("event", [&](JsonObject d) { codec::event(d, e); }));
+  });
+}
+
+void broadcast(const String& frame) {
+  if (s_ws.count()) s_ws.textAll(frame);
+}
+
+void loop() {
+  if (millis() - s_lastBroadcast >= 1000) {
+    s_lastBroadcast = millis();
+    s_ws.cleanupClients();
+    if (s_ws.count()) broadcast(codec::frame("status", [](JsonObject d) { codec::status(d, app::snapshot()); }));
+  }
+}
+
+}  // namespace webapi

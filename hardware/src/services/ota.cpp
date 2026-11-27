@@ -1,0 +1,248 @@
+#include "ota.h"
+
+#include <LittleFS.h>
+#include <esp_ota_ops.h>
+#include <mbedtls/sha256.h>
+#include <time.h>
+
+#include "app_config.h"
+#include "core/app_state.h"
+#include "core/json_codec.h"
+#include "services/gui.h"
+#include "services/https_client.h"
+#include "services/storage.h"
+#include "services/web_api.h"
+
+// Arduino core hook: returning true means *we* decide when the new image is valid (health check),
+// so the bootloader can roll back a broken update (needs CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE).
+extern "C" bool verifyRollbackLater() { return true; }
+
+namespace ota {
+
+struct Manifest {
+  String version, fwUrl, fwSha, wwwUrl, wwwSha, notes;
+  uint32_t fwSize = 0, wwwSize = 0;
+};
+
+static volatile bool s_busy = false;
+static Manifest s_latest;
+static bool s_checked = false;
+static uint32_t s_checkedAt = 0;
+
+// Streaming install state
+static esp_ota_handle_t s_handle = 0;
+static const esp_partition_t* s_part = nullptr;
+static mbedtls_sha256_context s_sha;
+static char s_expectSha[65] = "";
+static size_t s_expectSize = 0, s_written = 0;
+
+int compareSemver(const char* a, const char* b) {
+  unsigned am = 0, an = 0, ap = 0, bm = 0, bn = 0, bp = 0;
+  sscanf(a[0] == 'v' ? a + 1 : a, "%u.%u.%u", &am, &an, &ap);
+  sscanf(b[0] == 'v' ? b + 1 : b, "%u.%u.%u", &bm, &bn, &bp);
+  if (am != bm) return am < bm ? -1 : 1;
+  if (an != bn) return an < bn ? -1 : 1;
+  if (ap != bp) return ap < bp ? -1 : 1;
+  return 0;
+}
+
+static void toHex(const uint8_t* in, size_t n, char* out) {
+  for (size_t i = 0; i < n; i++) sprintf(out + 2 * i, "%02x", in[i]);
+  out[2 * n] = 0;
+}
+
+static void progress(const char* phase, int pct) {
+  gui::otaProgress(pct);
+  webapi::broadcast(codec::frame("ota", [&](JsonObject d) {
+    d["phase"] = phase;
+    d["pct"] = pct;
+  }));
+}
+
+static bool fetchManifest(Manifest& m, String& err) {
+  storage::Config c = storage::config();
+  // Redirect URL: no GitHub API rate limit for the device.
+  String url = String("https://github.com/") + c.otaRepo + "/releases/latest/download/manifest.json";
+  String body;
+  int status = https::get(url, body);
+  if (status != 200) {
+    err = "manifest HTTP " + String(status);
+    return false;
+  }
+  JsonDocument doc;
+  if (deserializeJson(doc, body)) {
+    err = "manifest JSON";
+    return false;
+  }
+  if (strcmp(doc["board"] | "", cfg::MODEL) != 0) {
+    err = "manifest is for another board";
+    return false;
+  }
+  m.version = doc["version"] | "0.0.0";
+  m.fwUrl = doc["firmware"]["url"] | "";
+  m.fwSha = doc["firmware"]["sha256"] | "";
+  m.fwSize = doc["firmware"]["size"] | 0;
+  m.wwwUrl = doc["www"]["url"] | "";
+  m.wwwSha = doc["www"]["sha256"] | "";
+  m.wwwSize = doc["www"]["size"] | 0;
+  m.notes = doc["notes"] | "";
+  return true;
+}
+
+void lastCheck(JsonObject o) {
+  o["current"] = FW_VERSION;
+  o["checked"] = s_checked;
+  if (s_checked) {
+    o["latest"] = s_latest.version;
+    o["available"] = compareSemver(FW_VERSION, s_latest.version.c_str()) < 0;
+    o["notes"] = s_latest.notes;
+    o["checked_at"] = s_checkedAt;
+  }
+  o["busy"] = s_busy;
+}
+
+// ------------------------------------------------------ streaming write ---
+
+bool writeBegin(size_t size, const char* sha256Hex) {
+  s_part = esp_ota_get_next_update_partition(nullptr);
+  if (!s_part || esp_ota_begin(s_part, size ? size : OTA_SIZE_UNKNOWN, &s_handle) != ESP_OK) return false;
+  mbedtls_sha256_init(&s_sha);
+  mbedtls_sha256_starts(&s_sha, 0);
+  strlcpy(s_expectSha, sha256Hex ? sha256Hex : "", sizeof s_expectSha);
+  s_expectSize = size;
+  s_written = 0;
+  return true;
+}
+
+bool write(const uint8_t* data, size_t len) {
+  if (esp_ota_write(s_handle, data, len) != ESP_OK) return false;
+  mbedtls_sha256_update(&s_sha, data, len);
+  s_written += len;
+  if (s_expectSize) progress("write", (s_written * 100) / s_expectSize);
+  return true;
+}
+
+bool writeEnd() {
+  uint8_t digest[32];
+  char hex[65];
+  mbedtls_sha256_finish(&s_sha, digest);
+  mbedtls_sha256_free(&s_sha);
+  toHex(digest, 32, hex);
+  if (s_expectSha[0] && strcasecmp(hex, s_expectSha) != 0) {
+    log_e("SHA-256 mismatch: got %s", hex);
+    esp_ota_abort(s_handle);
+    return false;
+  }
+  if (esp_ota_end(s_handle) != ESP_OK) return false;
+  return esp_ota_set_boot_partition(s_part) == ESP_OK;
+}
+
+void writeAbort() {
+  if (s_handle) esp_ota_abort(s_handle);
+  mbedtls_sha256_free(&s_sha);
+}
+
+// --------------------------------------------------------------- tasks ---
+
+static void checkTask(void*) {
+  String err;
+  Manifest m;
+  if (fetchManifest(m, err)) {
+    s_latest = m;
+    s_checked = true;
+    s_checkedAt = time(nullptr);
+  } else {
+    log_w("OTA check failed: %s", err.c_str());
+  }
+  webapi::broadcast(codec::frame("ota", [&](JsonObject d) {
+    d["phase"] = "checked";
+    if (!err.isEmpty()) d["error"] = err;
+    lastCheck(d);
+  }));
+  s_busy = false;
+  vTaskDelete(nullptr);
+}
+
+static bool downloadWww(const Manifest& m) {
+  const char* part = "/ota/www.html.gz.part";
+  File f = LittleFS.open(part, "w", true);
+  if (!f) return false;
+  mbedtls_sha256_context sha;
+  mbedtls_sha256_init(&sha);
+  mbedtls_sha256_starts(&sha, 0);
+  int status = https::download(m.wwwUrl, [&](const uint8_t* d, size_t n) {
+    mbedtls_sha256_update(&sha, d, n);
+    return f.write(d, n) == n;
+  });
+  f.close();
+  uint8_t digest[32];
+  char hex[65];
+  mbedtls_sha256_finish(&sha, digest);
+  mbedtls_sha256_free(&sha);
+  toHex(digest, 32, hex);
+  if (status != 200 || strcasecmp(hex, m.wwwSha.c_str()) != 0) {
+    LittleFS.remove(part);
+    return false;
+  }
+  LittleFS.remove("/www/index.html.gz");
+  LittleFS.rename(part, "/www/index.html.gz");
+  File v = LittleFS.open("/www/version.txt", "w", true);
+  v.println(m.version);
+  v.close();
+  return true;
+}
+
+struct StartArgs { bool fw; bool www; };
+
+static void startTask(void* p) {
+  StartArgs a = *static_cast<StartArgs*>(p);
+  delete static_cast<StartArgs*>(p);
+  String err;
+  Manifest m;
+  bool ok = fetchManifest(m, err);
+  if (ok) app::postEvent(EventType::OtaStarted);
+  if (ok && a.www && m.wwwUrl.length()) {
+    progress("www", 0);
+    ok = downloadWww(m);
+    if (!ok) err = "www download/verify failed";
+  }
+  if (ok && a.fw && compareSemver(FW_VERSION, m.version.c_str()) < 0) {
+    progress("download", 0);
+    ok = writeBegin(m.fwSize, m.fwSha.c_str());
+    if (ok) {
+      int status = https::download(m.fwUrl, [](const uint8_t* d, size_t n) { return write(d, n); });
+      ok = status == 200 && writeEnd();
+      if (!ok) {
+        writeAbort();
+        err = "firmware download/verify failed";
+      }
+    }
+  }
+  if (ok) {
+    app::postEvent(EventType::OtaDone);
+    progress("reboot", 100);
+    vTaskDelay(pdMS_TO_TICKS(1500));
+    ESP.restart();
+  }
+  app::postEvent(EventType::OtaFailed);
+  log_e("OTA failed: %s", err.c_str());
+  gui::otaProgress(-1);
+  s_busy = false;
+  vTaskDelete(nullptr);
+}
+
+bool busy() { return s_busy; }
+
+bool checkAsync() {
+  if (s_busy) return false;
+  s_busy = true;
+  return xTaskCreatePinnedToCore(checkTask, "ota_check", 8192, nullptr, 2, nullptr, 0) == pdPASS;
+}
+
+bool startAsync(bool firmware, bool www) {
+  if (s_busy) return false;
+  s_busy = true;
+  return xTaskCreatePinnedToCore(startTask, "ota", 10240, new StartArgs{firmware, www}, 2, nullptr, 0) == pdPASS;
+}
+
+}  // namespace ota
