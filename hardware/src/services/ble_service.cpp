@@ -231,8 +231,11 @@ class LogsCallbacks : public NimBLECharacteristicCallbacks {
 //   ctrl {"op":"end"} -> SHA-256 checked -> {"ok":true} -> reboot -> health check / rollback
 static constexpr size_t OTA_WINDOW = 8192;
 
-static void otaReply(bool ok, const char* err = nullptr) {
+// Every reply names what it answers ("op"), so the app never mistakes a late window ack for the
+// answer to "end" (devlog #36).
+static void otaReply(const char* op, bool ok, const char* err = nullptr) {
   JsonDocument d;
+  d["op"] = op;
   d["ok"] = ok;
   d["next_offset"] = ota::written();
   if (err) d["error"] = err;
@@ -249,21 +252,21 @@ class OtaCtrlCallbacks : public NimBLECharacteristicCallbacks {
     if (!strcmp(op, "begin")) {
       size_t size = d["size"] | 0;
       const char* sha = d["sha256"] | "";
-      if (size == 0 || strlen(sha) != 64) return otaReply(false, "size and sha256 required");
-      if (ota::matches(size, sha)) return otaReply(true);  // resume
-      if (ota::busy()) return otaReply(false, "Wi-Fi OTA in progress");
+      if (size == 0 || strlen(sha) != 64) return otaReply("begin", false, "size and sha256 required");
+      if (ota::matches(size, sha)) return otaReply("begin", true);  // resume
+      if (ota::busy()) return otaReply("begin", false, "Wi-Fi OTA in progress");
       bool ok = ota::writeBegin(size, sha);
-      return otaReply(ok, ok ? nullptr : "begin failed");
+      return otaReply("begin", ok, ok ? nullptr : "begin failed");
     }
     if (!strcmp(op, "end")) {
       bool ok = ota::writeEnd();
-      otaReply(ok, ok ? nullptr : "verify failed");
+      otaReply("end", ok, ok ? nullptr : "verify failed");
       if (ok) power::requestReboot();
       return;
     }
     if (!strcmp(op, "abort")) {
       ota::writeAbort();
-      otaReply(true);
+      otaReply("abort", true);
     }
   }
 };
@@ -277,14 +280,14 @@ class OtaDataCallbacks : public NimBLECharacteristicCallbacks {
     size_t before = ota::written();
     if (offset != before) {
       // Duplicate (already have it) or gap (lost writes): tell the phone where to continue.
-      if (offset > before) otaReply(false, "gap");
+      if (offset > before) otaReply("gap", false, "gap");
       return;
     }
     if (!ota::write(v.data() + 4, v.length() - 4)) {
       ota::writeAbort();
-      return otaReply(false, "flash write failed");
+      return otaReply("data", false, "flash write failed");
     }
-    if (before / OTA_WINDOW != ota::written() / OTA_WINDOW) otaReply(true);  // window complete
+    if (before / OTA_WINDOW != ota::written() / OTA_WINDOW) otaReply("window", true);  // window complete
   }
 };
 
