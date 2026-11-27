@@ -109,17 +109,30 @@ void lastCheck(JsonObject o) {
 // ------------------------------------------------------ streaming write ---
 
 static bool s_active = false;
+static Target s_target = Target::Firmware;
+static File s_wwwFile;
+static char s_wwwVersion[24] = "";
+static constexpr const char* WWW_PART = "/ota/www.html.gz.part";
 
 bool active() { return s_active; }
+Target target() { return s_target; }
 size_t written() { return s_written; }
 bool matches(size_t size, const char* sha256Hex) {
   return s_active && size == s_expectSize && sha256Hex && strcasecmp(sha256Hex, s_expectSha) == 0;
 }
 
-bool writeBegin(size_t size, const char* sha256Hex) {
+bool writeBegin(size_t size, const char* sha256Hex, Target target, const char* version) {
   if (s_active) writeAbort();
-  s_part = esp_ota_get_next_update_partition(nullptr);
-  if (!s_part || esp_ota_begin(s_part, size ? size : OTA_SIZE_UNKNOWN, &s_handle) != ESP_OK) return false;
+  s_target = target;
+  if (target == Target::Www) {
+    // Same file + rename as the Wi-Fi path (downloadWww), so a cut transfer never breaks the live page.
+    s_wwwFile = LittleFS.open(WWW_PART, "w", true);
+    if (!s_wwwFile) return false;
+    strlcpy(s_wwwVersion, version ? version : "", sizeof s_wwwVersion);
+  } else {
+    s_part = esp_ota_get_next_update_partition(nullptr);
+    if (!s_part || esp_ota_begin(s_part, size ? size : OTA_SIZE_UNKNOWN, &s_handle) != ESP_OK) return false;
+  }
   mbedtls_sha256_init(&s_sha);
   mbedtls_sha256_starts(&s_sha, 0);
   strlcpy(s_expectSha, sha256Hex ? sha256Hex : "", sizeof s_expectSha);
@@ -130,7 +143,11 @@ bool writeBegin(size_t size, const char* sha256Hex) {
 }
 
 bool write(const uint8_t* data, size_t len) {
-  if (esp_ota_write(s_handle, data, len) != ESP_OK) return false;
+  if (s_target == Target::Www) {
+    if (s_wwwFile.write(data, len) != len) return false;
+  } else if (esp_ota_write(s_handle, data, len) != ESP_OK) {
+    return false;
+  }
   mbedtls_sha256_update(&s_sha, data, len);
   s_written += len;
   if (s_expectSize) progress("write", (s_written * 100) / s_expectSize);
@@ -145,8 +162,24 @@ bool writeEnd() {
   mbedtls_sha256_finish(&s_sha, digest);
   mbedtls_sha256_free(&s_sha);
   toHex(digest, 32, hex);
-  if (s_expectSha[0] && strcasecmp(hex, s_expectSha) != 0) {
-    log_e("SHA-256 mismatch: got %s", hex);
+  bool shaOk = !s_expectSha[0] || strcasecmp(hex, s_expectSha) == 0;
+  if (!shaOk) log_e("SHA-256 mismatch: got %s", hex);
+  if (s_target == Target::Www) {
+    s_wwwFile.close();
+    if (!shaOk || s_written != s_expectSize) {
+      LittleFS.remove(WWW_PART);
+      return false;
+    }
+    LittleFS.remove("/www/index.html.gz");
+    if (!LittleFS.rename(WWW_PART, "/www/index.html.gz")) return false;
+    if (s_wwwVersion[0]) {
+      File v = LittleFS.open("/www/version.txt", "w", true);
+      v.println(s_wwwVersion);
+      v.close();
+    }
+    return true;
+  }
+  if (!shaOk) {
     esp_ota_abort(s_handle);
     return false;
   }
@@ -157,7 +190,12 @@ bool writeEnd() {
 void writeAbort() {
   if (!s_active) return;
   s_active = false;
-  esp_ota_abort(s_handle);
+  if (s_target == Target::Www) {
+    s_wwwFile.close();
+    LittleFS.remove(WWW_PART);
+  } else {
+    esp_ota_abort(s_handle);
+  }
   mbedtls_sha256_free(&s_sha);
 }
 

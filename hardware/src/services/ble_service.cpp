@@ -255,13 +255,15 @@ class OtaCtrlCallbacks : public NimBLECharacteristicCallbacks {
       if (size == 0 || strlen(sha) != 64) return otaReply("begin", false, "size and sha256 required");
       if (ota::matches(size, sha)) return otaReply("begin", true);  // resume
       if (ota::busy()) return otaReply("begin", false, "Wi-Fi OTA in progress");
-      bool ok = ota::writeBegin(size, sha);
+      // "target":"www" streams the web UI file to LittleFS instead of firmware (Phase 12).
+      ota::Target target = strcmp(d["target"] | "firmware", "www") ? ota::Target::Firmware : ota::Target::Www;
+      bool ok = ota::writeBegin(size, sha, target, d["version"] | "");
       return otaReply("begin", ok, ok ? nullptr : "begin failed");
     }
     if (!strcmp(op, "end")) {
       bool ok = ota::writeEnd();
       otaReply("end", ok, ok ? nullptr : "verify failed");
-      if (ok) power::requestReboot();
+      if (ok && ota::target() == ota::Target::Firmware) power::requestReboot();  // a new web file needs no reboot
       return;
     }
     if (!strcmp(op, "abort")) {

@@ -28,10 +28,20 @@ interface OtaLink {
 
 class OtaException(msg: String) : IOException(msg)
 
-class BleOta(private val link: OtaLink, private val image: ByteArray) {
+/** [target] "firmware" (reboots after "end") or "www" (the web UI file on LittleFS, no reboot). */
+class BleOta(
+    private val link: OtaLink,
+    private val image: ByteArray,
+    target: String = "firmware",
+    version: String? = null,
+) {
     val sha256: String = sha256Hex(image)
     private val size = image.size
-    private val begin = """{"op":"begin","size":$size,"sha256":"$sha256"}"""
+    private val begin = buildString {
+        append("""{"op":"begin","size":$size,"sha256":"$sha256","target":"$target"""")
+        version?.let { append(""","version":"$it"""") }
+        append("}")
+    }
 
     /** Streams the image; resumes from wherever the feeder already is. [onProgress] gets bytes confirmed. */
     suspend fun run(onProgress: (confirmed: Int, total: Int) -> Unit = { _, _ -> }) {

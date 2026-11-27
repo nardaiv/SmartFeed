@@ -58,11 +58,12 @@ fun DashboardScreen(vm: FeederViewModel, ui: UiState, modifier: Modifier) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(when (ota.phase) {
                         "download" -> "Downloading and checking the firmware…"
-                        "send" -> "Sending to the feeder over Bluetooth: ${ota.pct} %  (keep the app open)"
+                        "send-www" -> "Sending the web page over Bluetooth: ${ota.pct} %"
+                        "send" -> "Sending firmware over Bluetooth: ${ota.pct} %  (keep the app open)"
                         "done" -> "Sent. The feeder verifies it and restarts; it keeps the old firmware if anything is wrong."
                         else -> "Update failed: ${ota.error}. The feeder keeps its current firmware; try again to resume."
                     })
-                    if (ota.phase == "send") LinearProgressIndicator(progress = { ota.pct / 100f }, modifier = Modifier.fillMaxWidth())
+                    if (ota.phase.startsWith("send")) LinearProgressIndicator(progress = { ota.pct / 100f }, modifier = Modifier.fillMaxWidth())
                     if (!ota.running) TextButton(onClick = vm::dismissOta) { Text("OK") }
                 }
             }

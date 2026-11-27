@@ -12,9 +12,12 @@ bool busy();
 void lastCheck(JsonObject o);       // {current, latest, available, notes, checked_at}
 
 // Streaming install used by BLE OTA and manual uploads.
-bool writeBegin(size_t size, const char* sha256Hex);
+// Target Www writes the web UI to LittleFS (/ota/www.html.gz.part, renamed on success) instead of flash.
+enum class Target { Firmware, Www };
+bool writeBegin(size_t size, const char* sha256Hex, Target target = Target::Firmware, const char* version = nullptr);
 bool write(const uint8_t* data, size_t len);
-bool writeEnd();                    // verifies SHA-256, sets boot partition
+bool writeEnd();                    // verifies SHA-256; firmware: sets boot partition, www: swaps the file
+Target target();                    // of the open (or last) install
 void writeAbort();
 bool active();                      // a streaming install is open (BLE OTA can resume it)
 size_t written();

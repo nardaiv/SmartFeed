@@ -14,6 +14,7 @@ import dev.petfeeder.app.update.FirmwareDownloader
 import java.security.SecureRandom
 import dev.petfeeder.app.core.Analytics
 import dev.petfeeder.app.core.Appetite
+import dev.petfeeder.app.core.compareSemver
 import dev.petfeeder.app.core.DaySummary
 import dev.petfeeder.app.core.Meal
 import dev.petfeeder.app.data.Prefs
@@ -324,6 +325,13 @@ class FeederViewModel(app: Application) : AndroidViewModel(app) {
             val dl = FirmwareDownloader(LanTransport.defaultClient)
             val manifest = releases.manifest(rel)
             dl.checkCompatible(manifest, info.fw, info.model)
+            // Web UI first (no reboot needed), then firmware (the feeder reboots after it).
+            val www = manifest.www
+            if (www != null && compareSemver(info.www, manifest.version) < 0) {
+                val page = dl.download(www)
+                set(OtaUi("send-www"))
+                BleOta(t.otaLink(), page, "www", manifest.version).run { done, total -> set(OtaUi("send-www", (done * 100L / total).toInt())) }
+            }
             val image = dl.download(manifest.firmware)
             set(OtaUi("send"))
             BleOta(t.otaLink(), image).run { done, total -> set(OtaUi("send", (done * 100L / total).toInt())) }

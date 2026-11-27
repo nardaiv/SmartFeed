@@ -119,6 +119,17 @@ class BleOtaTest {
         assertTrue("resumed, not restarted", link.packets < 200 + (image.size - doneBefore) / 510 + 5)
     }
 
+    @Test fun beginNamesTheTarget() = runTest {
+        val seen = mutableListOf<String>()
+        val dev = FakeFeeder()
+        val inner = FakeLink(dev)
+        val spy = object : OtaLink by inner {
+            override suspend fun ctrl(op: String, json: String) = inner.ctrl(op, json).also { seen += json }
+        }
+        BleOta(spy, ByteArray(20_000) { 1 }, "www", "1.2.0").run()
+        assertTrue(seen.first(), seen.first().contains(""""target":"www"""") && seen.first().contains(""""version":"1.2.0""""))
+    }
+
     @Test fun reportsVerifyFailure() = runTest {
         val feeder = FakeFeeder()
         val inner = FakeLink(feeder)
