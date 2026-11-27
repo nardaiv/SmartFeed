@@ -126,15 +126,19 @@ func (f *fcmSender) send(ctx context.Context, regToken string, m Message) error 
 	if err != nil {
 		return err
 	}
-	priority := "NORMAL"
+	// Channel ids match the Android app's notification channels (mobile/.../notify/Notifications.kt).
+	priority, channel := "NORMAL", "activity"
 	if m.Priority == "high" {
-		priority = "HIGH"
+		priority, channel = "HIGH", "alerts"
 	}
 	body, _ := json.Marshal(map[string]any{"message": map[string]any{
 		"token":        regToken,
 		"notification": map[string]string{"title": m.Title, "body": m.Body},
 		"data":         map[string]string{"device_id": m.DeviceID},
-		"android":      map[string]string{"priority": priority},
+		"android": map[string]any{
+			"priority":     priority,
+			"notification": map[string]string{"channel_id": channel},
+		},
 	}})
 	u := fmt.Sprintf("%s/v1/projects/%s/messages:send", f.baseURL, url.PathEscape(f.sa.ProjectID))
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
