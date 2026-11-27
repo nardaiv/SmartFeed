@@ -28,7 +28,7 @@ func newServer(t *testing.T) *httptest.Server {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	srv := api.New(cfg, st, hub.New(), notify.New(st, "http://127.0.0.1:1"), nil)
+	srv := api.New(cfg, st, hub.New(), notify.New(st, notify.Options{NtfyURL: "http://127.0.0.1:1"}), nil)
 	ts := httptest.NewServer(srv.Routes())
 	t.Cleanup(ts.Close)
 	return ts

@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -29,6 +30,16 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "-healthcheck" {
 		os.Exit(healthcheck(cfg.ListenAddr))
 	}
+	// Print a Web Push key pair for .env: `server -gen-vapid`.
+	if len(os.Args) > 1 && os.Args[1] == "-gen-vapid" {
+		priv, pub, err := notify.GenerateVAPID()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("VAPID_PUBLIC_KEY=%s\nVAPID_PRIVATE_KEY=%s\n", pub, priv)
+		return
+	}
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})))
 
 	st, err := store.Open(cfg.DataDir)
@@ -39,7 +50,15 @@ func main() {
 	defer st.Close()
 
 	h := hub.New()
-	srv := api.New(cfg, st, h, notify.New(st, cfg.NtfyURL), web.Handler())
+	subject := cfg.VAPIDSubject
+	if subject == "" {
+		subject = cfg.PublicURL
+	}
+	notifier := notify.New(st, notify.Options{
+		NtfyURL: cfg.NtfyURL, FCMCredFile: cfg.FCMCredFile,
+		VAPIDPublic: cfg.VAPIDPublic, VAPIDPrivate: cfg.VAPIDPrivate, VAPIDSubject: subject,
+	})
+	srv := api.New(cfg, st, h, notifier, web.Handler())
 	httpSrv := &http.Server{
 		Addr:              cfg.ListenAddr,
 		Handler:           srv.Routes(),

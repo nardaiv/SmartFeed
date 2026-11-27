@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -26,14 +27,47 @@ type Message struct {
 	Priority string `json:"priority"` // low | default | high
 }
 
+// errGone marks a push target that will never work again (uninstalled app, revoked subscription).
+var errGone = errors.New("push target gone")
+
+type Options struct {
+	NtfyURL      string
+	FCMCredFile  string // Firebase service-account JSON; empty = FCM disabled
+	VAPIDPublic  string // Web Push keys (`server -gen-vapid`); empty = Web Push disabled
+	VAPIDPrivate string
+	VAPIDSubject string // mailto: or https: contact URL required by push services
+}
+
 type Notifier struct {
 	store   *store.Store
 	ntfyURL string
 	client  *http.Client
+	fcm     *fcmSender
+	webpush *webPushSender
 }
 
-func New(s *store.Store, ntfyURL string) *Notifier {
-	return &Notifier{store: s, ntfyURL: strings.TrimRight(ntfyURL, "/"), client: &http.Client{Timeout: 10 * time.Second}}
+func New(s *store.Store, o Options) *Notifier {
+	n := &Notifier{store: s, ntfyURL: strings.TrimRight(o.NtfyURL, "/"), client: &http.Client{Timeout: 10 * time.Second}}
+	if o.FCMCredFile != "" {
+		f, err := loadFCM(o.FCMCredFile, n.client)
+		if err != nil {
+			slog.Error("FCM disabled", "err", err)
+		} else {
+			n.fcm = f
+		}
+	}
+	if o.VAPIDPublic != "" && o.VAPIDPrivate != "" {
+		n.webpush = &webPushSender{public: o.VAPIDPublic, private: o.VAPIDPrivate, subject: o.VAPIDSubject, client: n.client}
+	}
+	return n
+}
+
+// VAPIDPublicKey is served to browsers so they can subscribe ("" when Web Push is off).
+func (n *Notifier) VAPIDPublicKey() string {
+	if n.webpush == nil {
+		return ""
+	}
+	return n.webpush.public
 }
 
 // ForEvent maps a device event to a notification (nil = don't notify).
@@ -74,9 +108,22 @@ func (n *Notifier) Send(ctx context.Context, userID int64, m Message) {
 		case "webhook":
 			err = n.webhook(ctx, t.Value, m)
 		case "fcm":
-			err = fmt.Errorf("fcm: TODO(Phase 14) send via FCM HTTP v1 with FCM_CREDENTIALS_FILE")
+			if n.fcm == nil {
+				err = errors.New("fcm: FCM_CREDENTIALS_FILE not configured")
+			} else {
+				err = n.fcm.send(ctx, t.Value, m)
+			}
 		case "webpush":
-			err = fmt.Errorf("webpush: TODO(Phase 14) VAPID web push")
+			if n.webpush == nil {
+				err = errors.New("webpush: VAPID keys not configured")
+			} else {
+				err = n.webpush.send(ctx, t.Value, m)
+			}
+		}
+		if errors.Is(err, errGone) {
+			slog.Info("removing dead push target", "kind", t.Kind)
+			n.store.DeletePushTarget(ctx, userID, t)
+			continue
 		}
 		if err != nil {
 			slog.Warn("push failed", "kind", t.Kind, "err", err)

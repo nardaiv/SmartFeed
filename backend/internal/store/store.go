@@ -306,6 +306,11 @@ func (s *Store) AddPushTarget(ctx context.Context, userID int64, t PushTarget) e
 	return err
 }
 
+func (s *Store) DeletePushTarget(ctx context.Context, userID int64, t PushTarget) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM push_targets WHERE user_id=? AND kind=? AND value=?`, userID, t.Kind, t.Value)
+	return err
+}
+
 func (s *Store) PushTargets(ctx context.Context, userID int64) ([]PushTarget, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT kind, value FROM push_targets WHERE user_id=?`, userID)
 	if err != nil {

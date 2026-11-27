@@ -64,6 +64,9 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/v1/devices/{id}/commands", s.user(s.deviceCommand))
 	mux.HandleFunc("DELETE /api/v1/devices/{id}", s.user(s.deleteDevice))
 	mux.HandleFunc("POST /api/v1/push/targets", s.user(s.addPushTarget))
+	mux.HandleFunc("GET /api/v1/push/vapid", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"public_key": s.notify.VAPIDPublicKey()})
+	})
 	mux.HandleFunc("GET /api/v1/ws", s.user(s.userWS))
 
 	// Device side

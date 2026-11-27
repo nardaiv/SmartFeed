@@ -16,6 +16,9 @@ type Config struct {
 	RetentionDays int    // raw telemetry retention
 	NtfyURL       string // default ntfy server for push targets of kind "ntfy"
 	FCMCredFile   string // optional Firebase service-account JSON (Android push)
+	VAPIDPublic   string // optional Web Push keys for the cloud website (`server -gen-vapid`)
+	VAPIDPrivate  string
+	VAPIDSubject  string // contact for push services, e.g. mailto:admin@example.com (default: PUBLIC_URL)
 }
 
 func Load() Config {
@@ -27,6 +30,9 @@ func Load() Config {
 		RetentionDays: envInt("RETENTION_DAYS", 90),
 		NtfyURL:       env("NTFY_URL", "https://ntfy.sh"),
 		FCMCredFile:   env("FCM_CREDENTIALS_FILE", ""),
+		VAPIDPublic:   env("VAPID_PUBLIC_KEY", ""),
+		VAPIDPrivate:  env("VAPID_PRIVATE_KEY", ""),
+		VAPIDSubject:  env("VAPID_SUBJECT", ""),
 	}
 }
 

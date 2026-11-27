@@ -1,6 +1,7 @@
 // Settings: device info, power mode, firmware updates (GitHub API check), cloud pairing, notifications.
 import { useEffect, useState } from "react";
 import { compareSemver, latestRelease, type ReleaseInfo } from "../lib/github";
+import { enablePush, pushSupported } from "../lib/push";
 import { localFetch, setToken, type Transport } from "../lib/transport";
 import type { Info } from "../lib/types";
 
@@ -132,10 +133,21 @@ export function Settings({ transport, info, ota, onInfoChange }: {
 
       <section className="card">
         <h2>Notifications</h2>
-        <button onClick={() => Notification.requestPermission().then((p) => setMsg(`Notifications: ${p}`))}>
-          Enable browser notifications
-        </button>
-        <p className="muted small">Shown while this page is open. For alerts when you're away, use the Android app or the cloud.</p>
+        {transport.kind === "cloud" ? (
+          <>
+            <button disabled={!pushSupported()} onClick={() => enablePush().then(setMsg).catch((e) => setMsg(String(e)))}>
+              Enable push notifications on this browser
+            </button>
+            <p className="muted small">Low food, failed feeds and offline alerts arrive even when this page is closed.</p>
+          </>
+        ) : (
+          <>
+            <button onClick={() => Notification.requestPermission().then((p) => setMsg(`Notifications: ${p}`))}>
+              Enable browser notifications
+            </button>
+            <p className="muted small">Shown while this page is open. For alerts when you're away, use the Android app or the cloud.</p>
+          </>
+        )}
       </section>
       {msg && <p className="muted">{msg}</p>}
     </>
