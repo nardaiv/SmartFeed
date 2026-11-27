@@ -1,0 +1,30 @@
+{
+  "description": "Shared analytics fixture: the web (vitest) and the Android app must produce `expected` from `records` + `events`. Times are UTC; tzOffsetMin = 420 (WIB).",
+  "tzOffsetMin": 420,
+  "emptyMm": 250,
+  "records": [
+    { "ts": 1795050000, "bowl_g": 0.0,  "hopper_mm": 100, "vbat_mv": 4100, "type": "sample", "unsynced": false, "eco": false },
+    { "ts": 1795050060, "bowl_g": 30.0, "hopper_mm": 102, "vbat_mv": 4100, "type": "feed",   "unsynced": false, "eco": false },
+    { "ts": 1795050600, "bowl_g": 24.0, "hopper_mm": 102, "vbat_mv": 4100, "type": "sample", "unsynced": false, "eco": false },
+    { "ts": 1795050780, "bowl_g": 15.0, "hopper_mm": 102, "vbat_mv": 4100, "type": "sample", "unsynced": false, "eco": false },
+    { "ts": 1795050900, "bowl_g": 12.0, "hopper_mm": 102, "vbat_mv": 4100, "type": "sample", "unsynced": false, "eco": false },
+    { "ts": 1795051000, "bowl_g": 13.0, "hopper_mm": 102, "vbat_mv": 4100, "type": "sample", "unsynced": false, "eco": false },
+    { "ts": 1795065000, "bowl_g": 11.0, "hopper_mm": 103, "vbat_mv": 4090, "type": "sample", "unsynced": false, "eco": false },
+    { "ts": 1795093200, "bowl_g": 41.0, "hopper_mm": 106, "vbat_mv": 4080, "type": "feed",   "unsynced": false, "eco": false },
+    { "ts": 1795093800, "bowl_g": 30.0, "hopper_mm": 106, "vbat_mv": 4080, "type": "sample", "unsynced": false, "eco": false },
+    { "ts": 1795094100, "bowl_g": 20.0, "hopper_mm": 106, "vbat_mv": 4080, "type": "sample", "unsynced": false, "eco": false }
+  ],
+  "events": [
+    { "ts": 1795050060, "type": "feed_done", "source": "schedule", "data": { "target_g": 30, "dispensed_g": 30.0 } },
+    { "ts": 1795093200, "type": "feed_done", "source": "schedule", "data": { "target_g": 30, "dispensed_g": 30.0 } }
+  ],
+  "expected": {
+    "meals": [
+      { "start": 1795050060, "end": 1795050900, "eatenG": 18.0, "durationMin": 14.0 },
+      { "start": 1795093200, "end": 1795094100, "eatenG": 21.0, "durationMin": 15.0 }
+    ],
+    "days": [
+      { "day": "2026-11-19", "dispensedG": 60.0, "eatenG": 39.0, "meals": 2, "leftoverG": 20.0 }
+    ]
+  }
+}
