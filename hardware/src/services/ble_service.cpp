@@ -2,6 +2,7 @@
 
 #include <ArduinoJson.h>
 #include <NimBLEDevice.h>
+#include <time.h>
 
 #include "core/json_codec.h"
 #include "services/commands.h"
@@ -35,32 +36,63 @@ static NimBLECharacteristic* s_wifi = nullptr;
 static NimBLECharacteristic* s_otaCtrl = nullptr;
 static bool s_started = false;
 static uint32_t s_lastNotify = 0;
+static volatile uint16_t s_mtu = 23;  // updated in onMTUChange; payload per notify = MTU - 3
 
-// Chunked notify: [flags][payload...], flags bit0 = more chunks follow (protocol.md §4)
+// Chunked notify: [flags][payload...], flags bit0 = more chunks follow (protocol.md §4).
+// notify() fails when the controller's buffers are full, so retry briefly instead of dropping.
+static bool notifyRaw(NimBLECharacteristic* c, const uint8_t* data, size_t len) {
+  for (int i = 0; i < 50; i++) {
+    if (c->notify(data, len)) return true;
+    vTaskDelay(pdMS_TO_TICKS(5));
+  }
+  return false;
+}
+
 static void notifyChunked(NimBLECharacteristic* c, const String& json) {
   if (!s_server || s_server->getConnectedCount() == 0) return;
-  const size_t maxPayload = 180;  // conservative; raise after MTU negotiation
+  const size_t maxPayload = std::max<int>(20, s_mtu - 3 - 1);
+  uint8_t buf[514];
   size_t off = 0;
   do {
     size_t n = std::min(maxPayload, json.length() - off);
-    uint8_t buf[maxPayload + 1];
     buf[0] = (off + n < json.length()) ? 1 : 0;
     memcpy(buf + 1, json.c_str() + off, n);
-    c->setValue(buf, n + 1);
-    c->notify();
+    if (!notifyRaw(c, buf, n + 1)) return;
     off += n;
   } while (off < json.length());
 }
+
+// Reassembles chunked writes. A write starting with '{' is a complete JSON (small payloads, simple
+// tools like nRF Connect); otherwise byte 0 is the flags byte. Returns true when a message is complete.
+struct Reassembler {
+  String buf;
+  bool feed(const NimBLEAttValue& v, String& out) {
+    if (v.length() == 0) return false;
+    if (v.data()[0] == '{' && buf.isEmpty()) {
+      out = String(reinterpret_cast<const char*>(v.data()), v.length());
+      return true;
+    }
+    bool more = v.data()[0] & 1;
+    buf.concat(reinterpret_cast<const char*>(v.data() + 1), v.length() - 1);
+    if (buf.length() > 4096) { buf = ""; return false; }  // refuse runaway messages
+    if (more) return false;
+    out = buf;
+    buf = "";
+    return true;
+  }
+};
 
 class ServerCallbacks : public NimBLEServerCallbacks {
   void onConnect(NimBLEServer*, NimBLEConnInfo&) override {
     app::update([](Status& s) { s.ble = LinkState::Up; });
   }
   void onDisconnect(NimBLEServer*, NimBLEConnInfo&, int) override {
+    s_mtu = 23;
     app::update([](Status& s) { s.ble = LinkState::Connecting; });
     gui::passkey(0, false);
     NimBLEDevice::startAdvertising();
   }
+  void onMTUChange(uint16_t mtu, NimBLEConnInfo&) override { s_mtu = mtu; }
   uint32_t onPassKeyDisplay() override {
     uint32_t key = esp_random() % 1000000;
     gui::passkey(key, true);  // shown on the OLED; user types it on the phone
@@ -73,9 +105,12 @@ class ServerCallbacks : public NimBLEServerCallbacks {
 };
 
 class CommandCallbacks : public NimBLECharacteristicCallbacks {
+  Reassembler rx;
   void onWrite(NimBLECharacteristic* c, NimBLEConnInfo&) override {
+    String msg;
+    if (!rx.feed(c->getValue(), msg)) return;
     JsonDocument cmd, ack;
-    if (deserializeJson(cmd, c->getValue().c_str())) return;
+    if (deserializeJson(cmd, msg)) return;
     commands::execute(cmd.as<JsonVariantConst>(), FeedSource::Ble, true, ack.to<JsonObject>());
     String out;
     serializeJson(ack, out);
@@ -83,27 +118,39 @@ class CommandCallbacks : public NimBLECharacteristicCallbacks {
   }
 };
 
+// Config JSON is often > 512 bytes (the BLE attribute limit), so both directions are chunked:
+//   write {"op":"get"}           -> config notified in chunks on this characteristic
+//   write <chunked partial JSON> -> applied, then {"ok":true} or {"ok":false,"error":...} notified
+static NimBLECharacteristic* s_config = nullptr;
+
 class ConfigCallbacks : public NimBLECharacteristicCallbacks {
-  void onRead(NimBLECharacteristic* c, NimBLEConnInfo&) override {
-    JsonDocument d;
-    storage::configToJson(storage::config(), d.to<JsonObject>());
-    String out;
-    serializeJson(d, out);
-    c->setValue(out);  // TODO(Phase 9): chunk configs larger than MTU via long reads
-  }
+  Reassembler rx;
   void onWrite(NimBLECharacteristic* c, NimBLEConnInfo&) override {
+    String msg;
+    if (!rx.feed(c->getValue(), msg)) return;
     JsonDocument d;
-    if (deserializeJson(d, c->getValue().c_str())) return;
+    if (deserializeJson(d, msg)) return notifyChunked(s_config, R"({"ok":false,"error":"bad JSON"})");
+    if (d["op"] == "get") {
+      JsonDocument out;
+      storage::configToJson(storage::config(), out.to<JsonObject>());
+      String json;
+      serializeJson(out, json);
+      return notifyChunked(s_config, json);
+    }
     storage::Config cfg = storage::config();
     String err;
-    if (storage::configFromJson(d.as<JsonVariantConst>(), cfg, err)) storage::saveConfig(cfg);
+    bool ok = storage::configFromJson(d.as<JsonVariantConst>(), cfg, err) && storage::saveConfig(cfg);
+    notifyChunked(s_config, ok ? String(R"({"ok":true})") : String(R"({"ok":false,"error":")") + err + "\"}");
   }
 };
 
 class WifiCallbacks : public NimBLECharacteristicCallbacks {
+  Reassembler rx;
   void onWrite(NimBLECharacteristic* c, NimBLEConnInfo&) override {
+    String msg;
+    if (!rx.feed(c->getValue(), msg)) return;
     JsonDocument d;
-    if (deserializeJson(d, c->getValue().c_str())) return;
+    if (deserializeJson(d, msg)) return;
     // Notifies {"state":"connecting"} then {"state":"ok","ip":...} (followed by a reboot) or {"state":"fail",...}
     bool started = network::provisionAsync(d["ssid"] | "", d["pass"] | "",
                                            [](const String& json) { notifyChunked(s_wifi, json); });
@@ -121,27 +168,115 @@ class TimeCallbacks : public NimBLECharacteristicCallbacks {
   }
 };
 
+// Logs: write {"from":<epoch>,"to":<epoch>} -> notifications [flags][N x 16-byte records],
+// ending with a single [0x00] (empty, last). Streamed from a task so the NimBLE host isn't blocked.
+static NimBLECharacteristic* s_logs = nullptr;
+static volatile bool s_logsBusy = false;
+struct LogRange { uint32_t from, to; };
+
+static void logsTask(void* p) {
+  LogRange r = *static_cast<LogRange*>(p);
+  delete static_cast<LogRange*>(p);
+  storage::LogReader reader(r.from, r.to);
+  uint8_t buf[1 + 31 * sizeof(LogRecord)];
+  size_t perChunk = std::max<size_t>(1, std::min<size_t>(31, (s_mtu - 3 - 1) / sizeof(LogRecord)));
+  LogRecord rec;
+  size_t n = 0;
+  bool ok = true;
+  while (ok && reader.next(rec)) {
+    memcpy(buf + 1 + n * sizeof rec, &rec, sizeof rec);
+    if (++n == perChunk) {
+      buf[0] = 1;  // more follows (the empty terminator at least)
+      ok = notifyRaw(s_logs, buf, 1 + n * sizeof rec);
+      n = 0;
+    }
+  }
+  if (ok && n) {
+    buf[0] = 1;
+    ok = notifyRaw(s_logs, buf, 1 + n * sizeof rec);
+  }
+  uint8_t end = 0;
+  if (ok) notifyRaw(s_logs, &end, 1);
+  s_logsBusy = false;
+  vTaskDelete(nullptr);
+}
+
+class LogsCallbacks : public NimBLECharacteristicCallbacks {
+  void onWrite(NimBLECharacteristic* c, NimBLEConnInfo&) override {
+    JsonDocument d;
+    if (deserializeJson(d, c->getValue().c_str()) || s_logsBusy) return;
+    uint32_t from = d["from"] | 0u, to = d["to"] | static_cast<uint32_t>(time(nullptr) + 1);
+    if (to <= from) return;
+    s_logsBusy = true;
+    if (xTaskCreatePinnedToCore(logsTask, "ble_logs", 4096, new LogRange{from, to}, 2, nullptr, 0) != pdPASS) {
+      s_logsBusy = false;
+    }
+  }
+};
+
+// BLE OTA (Phase 12). The phone downloads firmware.bin from the GitHub Release, then:
+//   ctrl {"op":"begin","size":N,"sha256":"..."} -> {"ok":true,"next_offset":X}
+//        (X > 0 when resuming the same image after a dropped connection)
+//   data [uint32 offset LE][bytes] (write without response), in 8 KB windows
+//   ctrl notify {"ok":true,"next_offset":X} after every window; {"ok":false,"next_offset":X} on a gap,
+//        so the phone rewinds to X
+//   ctrl {"op":"end"} -> SHA-256 checked -> {"ok":true} -> reboot -> health check / rollback
+static constexpr size_t OTA_WINDOW = 8192;
+
+static void otaReply(bool ok, const char* err = nullptr) {
+  JsonDocument d;
+  d["ok"] = ok;
+  d["next_offset"] = ota::written();
+  if (err) d["error"] = err;
+  String out;
+  serializeJson(d, out);
+  notifyChunked(s_otaCtrl, out);
+}
+
 class OtaCtrlCallbacks : public NimBLECharacteristicCallbacks {
   void onWrite(NimBLECharacteristic* c, NimBLEConnInfo&) override {
     JsonDocument d;
     if (deserializeJson(d, c->getValue().c_str())) return;
     const char* op = d["op"] | "";
-    bool ok = false;
-    if (!strcmp(op, "begin")) ok = ota::writeBegin(d["size"] | 0, d["sha256"] | "");
-    else if (!strcmp(op, "end")) ok = ota::writeEnd();
-    else if (!strcmp(op, "abort")) { ota::writeAbort(); ok = true; }
-    String out = ok ? R"({"ok":true})" : R"({"ok":false})";
-    notifyChunked(s_otaCtrl, out);
-    if (ok && !strcmp(op, "end")) power::requestReboot();
+    if (!strcmp(op, "begin")) {
+      size_t size = d["size"] | 0;
+      const char* sha = d["sha256"] | "";
+      if (size == 0 || strlen(sha) != 64) return otaReply(false, "size and sha256 required");
+      if (ota::matches(size, sha)) return otaReply(true);  // resume
+      if (ota::busy()) return otaReply(false, "Wi-Fi OTA in progress");
+      bool ok = ota::writeBegin(size, sha);
+      return otaReply(ok, ok ? nullptr : "begin failed");
+    }
+    if (!strcmp(op, "end")) {
+      bool ok = ota::writeEnd();
+      otaReply(ok, ok ? nullptr : "verify failed");
+      if (ok) power::requestReboot();
+      return;
+    }
+    if (!strcmp(op, "abort")) {
+      ota::writeAbort();
+      otaReply(true);
+    }
   }
 };
 
 class OtaDataCallbacks : public NimBLECharacteristicCallbacks {
   void onWrite(NimBLECharacteristic* c, NimBLEConnInfo&) override {
-    // Format: [uint32 offset][bytes]. TODO(Phase 12): check offset, ack every 8 KB window with next_offset.
     NimBLEAttValue v = c->getValue();
-    if (v.length() <= 4) return;
-    ota::write(v.data() + 4, v.length() - 4);
+    if (!ota::active() || v.length() <= 4) return;
+    uint32_t offset;
+    memcpy(&offset, v.data(), 4);
+    size_t before = ota::written();
+    if (offset != before) {
+      // Duplicate (already have it) or gap (lost writes): tell the phone where to continue.
+      if (offset > before) otaReply(false, "gap");
+      return;
+    }
+    if (!ota::write(v.data() + 4, v.length() - 4)) {
+      ota::writeAbort();
+      return otaReply(false, "flash write failed");
+    }
+    if (before / OTA_WINDOW != ota::written() / OTA_WINDOW) otaReply(true);  // window complete
   }
 };
 
@@ -159,12 +294,15 @@ void begin(PowerMode mode, const char* name) {
   feeder->createCharacteristic(CHR_COMMAND, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_ENC)
       ->setCallbacks(new CommandCallbacks());
   s_event = feeder->createCharacteristic(CHR_EVENT, NIMBLE_PROPERTY::NOTIFY);
-  feeder->createCharacteristic(CHR_CONFIG, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_ENC)
-      ->setCallbacks(new ConfigCallbacks());
+  s_config = feeder->createCharacteristic(CHR_CONFIG,
+                                          NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_ENC | NIMBLE_PROPERTY::NOTIFY);
+  s_config->setCallbacks(new ConfigCallbacks());
   s_wifi = feeder->createCharacteristic(CHR_WIFI,
                                         NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_ENC | NIMBLE_PROPERTY::NOTIFY);
   s_wifi->setCallbacks(new WifiCallbacks());
-  feeder->createCharacteristic(CHR_LOGS, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::NOTIFY);  // TODO(Phase 9)
+  s_logs = feeder->createCharacteristic(CHR_LOGS,
+                                        NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_ENC | NIMBLE_PROPERTY::NOTIFY);
+  s_logs->setCallbacks(new LogsCallbacks());
   feeder->createCharacteristic(CHR_TIME, NIMBLE_PROPERTY::WRITE)->setCallbacks(new TimeCallbacks());
 
   NimBLEService* otaSvc = s_server->createService(SVC_OTA);

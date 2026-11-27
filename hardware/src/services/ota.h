@@ -16,5 +16,8 @@ bool writeBegin(size_t size, const char* sha256Hex);
 bool write(const uint8_t* data, size_t len);
 bool writeEnd();                    // verifies SHA-256, sets boot partition
 void writeAbort();
+bool active();                      // a streaming install is open (BLE OTA can resume it)
+size_t written();
+bool matches(size_t size, const char* sha256Hex);  // same image as the open install?
 
 }  // namespace ota

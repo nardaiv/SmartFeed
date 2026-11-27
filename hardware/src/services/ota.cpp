@@ -52,6 +52,11 @@ static void toHex(const uint8_t* in, size_t n, char* out) {
 }
 
 static void progress(const char* phase, int pct) {
+  static int s_lastPct = -2;
+  static const char* s_lastPhase = nullptr;
+  if (pct == s_lastPct && phase == s_lastPhase) return;  // only on change: write() runs per chunk
+  s_lastPct = pct;
+  s_lastPhase = phase;
   gui::otaProgress(pct);
   webapi::broadcast(codec::frame("ota", [&](JsonObject d) {
     d["phase"] = phase;
@@ -103,7 +108,16 @@ void lastCheck(JsonObject o) {
 
 // ------------------------------------------------------ streaming write ---
 
+static bool s_active = false;
+
+bool active() { return s_active; }
+size_t written() { return s_written; }
+bool matches(size_t size, const char* sha256Hex) {
+  return s_active && size == s_expectSize && sha256Hex && strcasecmp(sha256Hex, s_expectSha) == 0;
+}
+
 bool writeBegin(size_t size, const char* sha256Hex) {
+  if (s_active) writeAbort();
   s_part = esp_ota_get_next_update_partition(nullptr);
   if (!s_part || esp_ota_begin(s_part, size ? size : OTA_SIZE_UNKNOWN, &s_handle) != ESP_OK) return false;
   mbedtls_sha256_init(&s_sha);
@@ -111,6 +125,7 @@ bool writeBegin(size_t size, const char* sha256Hex) {
   strlcpy(s_expectSha, sha256Hex ? sha256Hex : "", sizeof s_expectSha);
   s_expectSize = size;
   s_written = 0;
+  s_active = true;
   return true;
 }
 
@@ -123,6 +138,8 @@ bool write(const uint8_t* data, size_t len) {
 }
 
 bool writeEnd() {
+  if (!s_active) return false;
+  s_active = false;
   uint8_t digest[32];
   char hex[65];
   mbedtls_sha256_finish(&s_sha, digest);
@@ -138,7 +155,9 @@ bool writeEnd() {
 }
 
 void writeAbort() {
-  if (s_handle) esp_ota_abort(s_handle);
+  if (!s_active) return;
+  s_active = false;
+  esp_ota_abort(s_handle);
   mbedtls_sha256_free(&s_sha);
 }
 
@@ -240,7 +259,7 @@ bool checkAsync() {
 }
 
 bool startAsync(bool firmware, bool www) {
-  if (s_busy) return false;
+  if (s_busy || s_active) return false;  // s_active: a BLE OTA is streaming
   s_busy = true;
   return xTaskCreatePinnedToCore(startTask, "ota", 10240, new StartArgs{firmware, www}, 2, nullptr, 0) == pdPASS;
 }
