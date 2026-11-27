@@ -13,6 +13,12 @@ import dev.petfeeder.app.model.LogRecord
 import dev.petfeeder.app.model.ProtocolJson
 import dev.petfeeder.app.model.ProvisionState
 import dev.petfeeder.app.model.Status
+import dev.petfeeder.app.ota.OtaLink
+import dev.petfeeder.app.ota.OtaReply
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -57,8 +63,21 @@ class BleTransport private constructor(val gatt: GattClient) : Transport {
     private val configLock = Mutex()
     private val logsLock = Mutex()
 
+    /** ota_ctrl replies, consumed by [otaLink]. */
+    private val otaReplies = Channel<OtaReply>(Channel.UNLIMITED)
+
     private fun start() {
         val reassemblers = mutableMapOf<UUID, Reassembler>()
+        scope.launch {
+            on(FeederUuids.OTA_CTRL).collect { o ->
+                otaReplies.trySend(OtaReply(
+                    op = o["op"]?.jsonPrimitive?.content ?: "",
+                    ok = o["ok"]?.jsonPrimitive?.booleanOrNull ?: false,
+                    nextOffset = o["next_offset"]?.jsonPrimitive?.intOrNull ?: 0,
+                    error = o["error"]?.jsonPrimitive?.content,
+                ))
+            }
+        }
         scope.launch {
             gatt.notifications.collect { n ->
                 if (n.uuid == FeederUuids.LOGS) return@collect  // binary; collected by logs()
@@ -165,12 +184,38 @@ class BleTransport private constructor(val gatt: GattClient) : Transport {
         }.getOrNull()
     }
 
+    /** BLE OTA link (Phase 12). ota_ctrl takes a plain JSON write (no chunk flags); replies are matched by `op`. */
+    fun otaLink(): OtaLink = object : OtaLink {
+        override val mtu get() = gatt.mtu
+        override suspend fun ctrl(op: String, json: String): OtaReply {
+            drainReplies()
+            gatt.write(FeederUuids.OTA_SERVICE, FeederUuids.OTA_CTRL, json.toByteArray())
+            // "end" includes the SHA-256 check and partition switch on the feeder.
+            return withTimeout(if (op == "end") 20_000 else 10_000) {
+                var r = otaReplies.receive()
+                while (r.op != op) r = otaReplies.receive()
+                r
+            }
+        }
+        override suspend fun data(packet: ByteArray) =
+            gatt.write(FeederUuids.OTA_SERVICE, FeederUuids.OTA_DATA, packet, withResponse = false)
+        override suspend fun nextReply(timeoutMs: Long): OtaReply? = withTimeoutOrNull(timeoutMs) {
+            var r = otaReplies.receive()
+            while (r.op !in DATA_OPS) r = otaReplies.receive()
+            r
+        }
+        override fun drainReplies(): List<OtaReply> = buildList {
+            while (true) add(otaReplies.tryReceive().getOrNull() ?: break)
+        }.filter { it.op in DATA_OPS }
+    }
+
     override fun close() {
         scope.cancel()
         gatt.close()
     }
 
     companion object {
+        private val DATA_OPS = setOf("window", "gap", "data")
         private val NOTIFY = listOf(
             FeederUuids.SERVICE to FeederUuids.STATUS, FeederUuids.SERVICE to FeederUuids.EVENT,
             FeederUuids.SERVICE to FeederUuids.CONFIG, FeederUuids.SERVICE to FeederUuids.WIFI,

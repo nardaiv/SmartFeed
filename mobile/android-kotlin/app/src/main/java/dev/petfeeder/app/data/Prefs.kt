@@ -17,7 +17,19 @@ class Prefs(private val context: Context) {
         val token = stringPreferencesKey("token")
         val lastEventTs = longPreferencesKey("last_event_ts")
         val lowFoodNotified = booleanPreferencesKey("low_food_notified")
+        val cloudUrl = stringPreferencesKey("cloud_url")
+        val cloudToken = stringPreferencesKey("cloud_token")
+        val ntfyTopic = stringPreferencesKey("ntfy_topic")
     }
+
+    suspend fun cloudUrl(): String? = context.store.data.first()[K.cloudUrl]
+    suspend fun cloudToken(): String? = context.store.data.first()[K.cloudToken]
+    suspend fun ntfyTopic(): String? = context.store.data.first()[K.ntfyTopic]
+    suspend fun setCloud(url: String, token: String?) = context.store.edit {
+        it[K.cloudUrl] = url
+        if (token == null) it.remove(K.cloudToken) else it[K.cloudToken] = token
+    }
+    suspend fun setNtfyTopic(t: String) = context.store.edit { it[K.ntfyTopic] = t }
 
     suspend fun lanUrl(): String? = context.store.data.first()[K.lanUrl]
     suspend fun token(): String? = context.store.data.first()[K.token]

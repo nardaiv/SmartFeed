@@ -10,15 +10,12 @@ import dev.petfeeder.app.model.LogRecord
 import dev.petfeeder.app.model.ProtocolJson
 import dev.petfeeder.app.model.ProvisionState
 import dev.petfeeder.app.model.Status
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.retryWhen
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
@@ -26,19 +23,13 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import okhttp3.Call
-import okhttp3.Callback
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import java.io.IOException
 import java.util.concurrent.TimeUnit
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 /**
  * The feeder's local HTTP API (docs/protocol.md §2). `baseUrl` like "http://192.168.1.50".
@@ -50,35 +41,9 @@ class LanTransport(
     private val client: OkHttpClient = defaultClient,
 ) : Transport {
     override val kind = Transport.Kind.LAN
-    private val jsonType = "application/json".toMediaType()
-
-    private fun request(path: String) = Request.Builder().url(baseUrl.trimEnd('/') + path).apply {
-        token?.let { header("Authorization", "Bearer $it") }
-    }
-
-    private suspend fun call(req: Request): Response = suspendCancellableCoroutine { cont ->
-        val call = client.newCall(req)
-        cont.invokeOnCancellation { call.cancel() }
-        call.enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) = cont.resumeWithException(e)
-            override fun onResponse(call: Call, response: Response) = cont.resume(response)
-        })
-    }
-
-    private suspend fun text(req: Request): String = withContext(Dispatchers.IO) {
-        call(req).use { res ->
-            val body = res.body.string()
-            if (res.code == 401) throw AuthRequiredException()
-            if (!res.isSuccessful) {
-                val msg = runCatching { ProtocolJson.parseToJsonElement(body).jsonObject["error"]?.jsonPrimitive?.content }.getOrNull()
-                throw IOException(msg ?: "HTTP ${res.code}")
-            }
-            body
-        }
-    }
-
-    private suspend fun get(path: String) = text(request(path).get().build())
-    private suspend fun post(path: String, body: String) = text(request(path).post(body.toRequestBody(jsonType)).build())
+    private val http = Http(client, baseUrl) { token }
+    private suspend fun get(path: String) = http.get(path)
+    private suspend fun post(path: String, body: String) = http.post(path, body)
 
     /** Exchanges the PIN for a session token (429 = locked out after 5 failures). */
     suspend fun auth(pin: String): String {
@@ -91,7 +56,7 @@ class LanTransport(
     override suspend fun getConfig(): Config = ProtocolJson.decodeFromString(get("/api/config"))
 
     override suspend fun setConfig(partial: JsonObject) {
-        text(request("/api/config").put(partial.toString().toRequestBody(jsonType)).build())
+        http.put("/api/config", partial.toString())
     }
 
     override suspend fun command(cmd: String, args: JsonObject?): JsonObject {
@@ -105,12 +70,8 @@ class LanTransport(
         return ack
     }
 
-    override suspend fun logs(from: Long, to: Long): List<LogRecord> = withContext(Dispatchers.IO) {
-        call(request("/api/logs?from=$from&to=$to").get().build()).use { res ->
-            if (!res.isSuccessful) throw IOException("logs HTTP ${res.code}")
-            LogCodec.decode(res.body.bytes())  // binary: ~4x smaller than NDJSON
-        }
-    }
+    // Binary records: ~4x smaller than NDJSON.
+    override suspend fun logs(from: Long, to: Long): List<LogRecord> = LogCodec.decode(http.bytes("/api/logs?from=$from&to=$to"))
 
     override suspend fun events(): List<FeederEvent> =
         get("/api/events").lineSequence().filter { it.isNotBlank() }

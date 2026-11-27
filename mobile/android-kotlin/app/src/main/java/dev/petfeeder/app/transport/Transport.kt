@@ -1,7 +1,7 @@
 // Transport abstraction (docs/architecture.md §3): screens talk to a Transport, never to HTTP or GATT directly.
 //   LanTransport  - the feeder's HTTP API + /ws on the home network (found by mDNS)
 //   BleTransport  - GATT, for setup and when there is no Wi-Fi
-//   CloudTransport (Phase 14) - the Go server
+//   CloudTransport - the Go server (Phase 14), from anywhere
 package dev.petfeeder.app.transport
 
 import dev.petfeeder.app.model.Ack
@@ -46,5 +46,5 @@ interface Transport {
     fun live(): Flow<Live>
     fun close() {}
 
-    enum class Kind { LAN, BLE, DEMO }
+    enum class Kind { LAN, BLE, CLOUD, DEMO }
 }

@@ -15,6 +15,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.material3.TextButton
+import dev.petfeeder.app.transport.Transport
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -42,11 +46,34 @@ fun DashboardScreen(vm: FeederViewModel, ui: UiState, modifier: Modifier) {
                 if (s?.timeSynced == false) " · clock not synced" else "",
             style = MaterialTheme.typography.bodySmall,
         )
-        if (ui.release != null) {
+        val ota = ui.ota
+        // Keep the phone awake while it streams firmware (Android may pause BLE for a sleeping app).
+        val view = LocalView.current
+        DisposableEffect(ota?.running == true) {
+            view.keepScreenOn = ota?.running == true
+            onDispose { view.keepScreenOn = false }
+        }
+        if (ota != null) {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(when (ota.phase) {
+                        "download" -> "Downloading and checking the firmware…"
+                        "send" -> "Sending to the feeder over Bluetooth: ${ota.pct} %  (keep the app open)"
+                        "done" -> "Sent. The feeder verifies it and restarts; it keeps the old firmware if anything is wrong."
+                        else -> "Update failed: ${ota.error}. The feeder keeps its current firmware; try again to resume."
+                    })
+                    if (ota.phase == "send") LinearProgressIndicator(progress = { ota.pct / 100f }, modifier = Modifier.fillMaxWidth())
+                    if (!ota.running) TextButton(onClick = vm::dismissOta) { Text("OK") }
+                }
+            }
+        } else if (ui.release != null) {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Update available: ${ui.release.version} (you have ${ui.info?.fw})")
-                    Button(onClick = vm::startWifiUpdate) { Text("Update over Wi-Fi") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (ui.transportKind == Transport.Kind.BLE) Button(onClick = vm::startBleUpdate) { Text("Update over Bluetooth") }
+                        if (ui.transportKind != Transport.Kind.BLE) Button(onClick = vm::startWifiUpdate) { Text("Update over Wi-Fi") }
+                    }
                 }
             }
         }

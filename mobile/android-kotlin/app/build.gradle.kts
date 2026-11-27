@@ -20,6 +20,8 @@ android {
         versionName = "0.1.0"
         // GitHub repo that publishes firmware releases (plan.md §6.7). Replace once the repo exists.
         buildConfigField("String", "OTA_REPO", "\"OWNER/REPO\"")
+        // Default cloud instance (same placeholder as the firmware's DEFAULT_CLOUD_URL); users can type any self-hosted URL.
+        buildConfigField("String", "DEFAULT_CLOUD_URL", "\"https://cloud.petfeeder.example\"")
     }
 
     buildTypes {
@@ -40,6 +42,7 @@ android {
     testOptions {
         unitTests.all {
             // Same fixtures as the web app (docs/analytics.md): one source of truth for both clients.
+            System.getenv("CLOUD_E2E_URL")?.let { url -> it.environment("CLOUD_E2E_URL", url) }
             it.systemProperty("fixtures.dir", rootProject.file("../../frontend/src/lib/__fixtures__").absolutePath)
         }
     }

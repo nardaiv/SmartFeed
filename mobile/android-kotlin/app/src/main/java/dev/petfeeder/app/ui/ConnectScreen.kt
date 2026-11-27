@@ -46,6 +46,8 @@ fun ConnectScreen(vm: FeederViewModel, ui: UiState, modifier: Modifier) {
     var scanning by remember { mutableStateOf(false) }
     val found = remember { mutableStateMapOf<String, Found>() }
     var manual by remember { mutableStateOf("http://petfeeder.local") }
+    var cloud by remember { mutableStateOf(false) }
+    if (cloud) CloudDialog(vm, ui) { cloud = false }
 
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
         scanning = granted.values.all { it }
@@ -96,6 +98,7 @@ fun ConnectScreen(vm: FeederViewModel, ui: UiState, modifier: Modifier) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { vm.connectLan(manual.trim()) }, enabled = !ui.connecting) { Text("Connect") }
             OutlinedButton(onClick = vm::connectDemo, enabled = !ui.connecting) { Text("Try the demo") }
+            OutlinedButton(onClick = { cloud = true }, enabled = !ui.connecting) { Text("Cloud") }
         }
     }
 }

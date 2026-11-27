@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -17,8 +16,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.ui.unit.dp
 import dev.petfeeder.app.model.ProvisionState
 import kotlinx.coroutines.flow.catch
@@ -29,7 +28,7 @@ import kotlinx.coroutines.launch
 fun SetupScreen(vm: FeederViewModel, modifier: Modifier) {
     val scope = rememberCoroutineScope()
     var ssid by remember { mutableStateOf("") }
-    var pass by remember { mutableStateOf("") }
+    val passState = rememberTextFieldState()
     var state by remember { mutableStateOf<ProvisionState?>(null) }
     val busy = state?.state == "connecting"
 
@@ -37,13 +36,9 @@ fun SetupScreen(vm: FeederViewModel, modifier: Modifier) {
         Text("Connect the feeder to Wi-Fi", style = MaterialTheme.typography.headlineSmall)
         Text("Use a 2.4 GHz network. The feeder tries it first and only keeps it if it works.", style = MaterialTheme.typography.bodySmall)
         OutlinedTextField(ssid, { ssid = it }, label = { Text("Network name (SSID)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(
-            pass, { pass = it }, label = { Text("Password") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-        )
+        OutlinedSecureTextField(passState, label = { Text("Password") }, modifier = Modifier.fillMaxWidth())
         Button(enabled = ssid.isNotBlank() && !busy, onClick = {
-            val flow = vm.provisionWifi(ssid, pass) ?: return@Button
+            val flow = vm.provisionWifi(ssid, passState.text.toString()) ?: return@Button
             scope.launch {
                 flow.catch { state = ProvisionState("fail", error = it.message) }.collect { state = it }
             }
