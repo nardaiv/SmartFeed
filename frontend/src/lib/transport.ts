@@ -13,7 +13,7 @@ export interface Transport {
   getConfig(): Promise<Config>;
   putConfig(c: Partial<Config>): Promise<Config>;
   command(c: Command): Promise<Ack>;
-  logs(day: string): Promise<LogRecord[]>;   // day = YYYYMMDD (UTC)
+  logs(from: number, to: number): Promise<LogRecord[]>;   // epoch seconds, from <= ts < to
   logDays(): Promise<string[]>;
   events(): Promise<FeederEvent[]>;
   subscribe(h: FrameHandler): () => void;    // live status/events; returns unsubscribe
@@ -80,9 +80,10 @@ export class LocalTransport implements Transport {
     return fetch(`${this.base}/api/${c.cmd}`, { method: "POST" }).then(json<Ack>);
   }
   async logDays() { return (await fetch(`${this.base}/api/logs`).then(json<{ days: string[] }>)).days; }
-  async logs(day: string) {
-    const res = await fetch(`${this.base}/api/logs?day=${day}`);
-    if (res.status === 404) return [];
+  async logs(from: number, to: number) {
+    // Binary is ~4x smaller than NDJSON; the device streams it in chunks.
+    const res = await fetch(`${this.base}/api/logs?from=${from}&to=${to}`);
+    if (!res.ok) throw new Error(`logs ${res.status}`);
     return decodeRecords(await res.arrayBuffer());
   }
   async events() { return parseNdjson<FeederEvent>(await (await fetch(`${this.base}/api/events`)).text()); }
@@ -111,10 +112,8 @@ export class CloudTransport implements Transport {
     }).then(json<Ack>);
   }
   async logDays() { return []; }
-  async logs(day: string) {
-    const from = Date.UTC(+day.slice(0, 4), +day.slice(4, 6) - 1, +day.slice(6, 8)) / 1000;
-    return fetch(this.dev(`/telemetry?from=${from}&to=${from + 86400}`), { credentials: "include" })
-      .then(json<LogRecord[]>);
+  logs(from: number, to: number) {
+    return fetch(this.dev(`/telemetry?from=${from}&to=${to}`), { credentials: "include" }).then(json<LogRecord[]>);
   }
   events() { return fetch(this.dev("/events"), { credentials: "include" }).then(json<FeederEvent[]>); }
   subscribe(h: FrameHandler) {

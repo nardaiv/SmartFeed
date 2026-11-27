@@ -193,6 +193,42 @@ String wwwVersion() {
   return v;
 }
 
+bool recordValid(const LogRecord& r) {
+  return crc16(reinterpret_cast<const uint8_t*>(&r), sizeof(r) - sizeof(r.crc16)) == r.crc16;
+}
+
+void recordToJson(const LogRecord& r, JsonObject o) {
+  static const char* types[] = {"sample", "feed", "event"};
+  o["ts"] = r.ts;
+  o["bowl_g"] = serialized(String(r.bowl_mg / 1000.0f, 1));
+  o["hopper_mm"] = r.hopper_mm;
+  o["vbat_mv"] = r.vbat_mv;
+  o["type"] = types[r.type < 3 ? r.type : 0];
+  o["unsynced"] = (r.flags & REC_UNSYNCED) != 0;
+  o["eco"] = (r.flags & REC_ECO) != 0;
+}
+
+LogReader::LogReader(uint32_t from, uint32_t to) : from_(from), to_(to), day_(from - from % 86400) {}
+
+bool LogReader::next(LogRecord& out) {
+  while (day_ < to_) {
+    if (!file_) {
+      String path = logPathForDay(day_);
+      if (LittleFS.exists(path)) file_ = LittleFS.open(path, "r");
+      if (!file_) {
+        day_ += 86400;
+        continue;
+      }
+    }
+    while (file_.read(reinterpret_cast<uint8_t*>(&out), sizeof out) == sizeof out) {
+      if (recordValid(out) && out.ts >= from_ && out.ts < to_) return true;
+    }
+    file_.close();
+    day_ += 86400;
+  }
+  return false;
+}
+
 static void pruneOldest() {
   // Daily files are named YYYYMMDD.bin, so the lexicographically smallest is the oldest.
   while (usedPercent() > PRUNE_AT_PERCENT) {

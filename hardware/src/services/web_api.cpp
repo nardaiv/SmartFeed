@@ -5,6 +5,9 @@
 #include <LittleFS.h>
 #include <Update.h>
 #include <WiFi.h>
+#include <time.h>
+
+#include <memory>
 
 #include "core/json_codec.h"
 #include "services/commands.h"
@@ -111,11 +114,17 @@ static void routes() {
   putConfig->setMethod(HTTP_PUT | HTTP_POST);
   s_server.addHandler(putConfig);
 
-  // Raw logs for client-side analytics. ?day=YYYYMMDD (UTC) -> 16-byte binary records.
-  // TODO(Phase 5): ?from=&to= range + format=ndjson.
+  // Raw logs for client-side analytics (plan.md Phase 5):
+  //   GET /api/logs                         -> {"days": [...], "record_size": 16}
+  //   GET /api/logs?from=&to=[&format=ndjson] -> 16-byte records (default) or NDJSON, streamed in chunks
+  //   GET /api/logs?day=YYYYMMDD            -> one daily file (kept for simple tools)
   s_server.on("/api/logs", HTTP_GET, [](AsyncWebServerRequest* req) {
-    if (!req->hasParam("day")) {
-      // list available days
+    if (req->hasParam("day")) {
+      String path = "/logs/" + req->getParam("day")->value() + ".bin";
+      if (!LittleFS.exists(path)) return sendError(req, 404, "no data");
+      return req->send(LittleFS, path, "application/octet-stream");
+    }
+    if (!req->hasParam("from")) {
       JsonDocument d;
       JsonArray days = d["days"].to<JsonArray>();
       File dir = LittleFS.open("/logs");
@@ -127,9 +136,49 @@ static void routes() {
       d["record_size"] = sizeof(LogRecord);
       return sendJson(req, 200, d);
     }
-    String path = "/logs/" + req->getParam("day")->value() + ".bin";
-    if (!LittleFS.exists(path)) return sendError(req, 404, "no data");
-    req->send(LittleFS, path, "application/octet-stream");
+    uint32_t from = req->getParam("from")->value().toInt();
+    uint32_t to = req->hasParam("to") ? req->getParam("to")->value().toInt() : time(nullptr) + 1;
+    if (to <= from || to - from > 400UL * 86400) return sendError(req, 400, "bad range (max 400 days)");
+    bool ndjson = req->hasParam("format") && req->getParam("format")->value() == "ndjson";
+
+    struct Stream {
+      storage::LogReader reader;
+      String pending;  // NDJSON text not yet sent
+      bool done = false;
+      Stream(uint32_t f, uint32_t t) : reader(f, t) {}
+    };
+    auto st = std::make_shared<Stream>(from, to);
+    auto* res = req->beginChunkedResponse(
+        ndjson ? "application/x-ndjson" : "application/octet-stream",
+        [st, ndjson](uint8_t* buf, size_t maxLen, size_t) -> size_t {
+          size_t n = 0;
+          LogRecord r;
+          if (!ndjson) {
+            while (n + sizeof r <= maxLen && st->reader.next(r)) {
+              memcpy(buf + n, &r, sizeof r);
+              n += sizeof r;
+            }
+            return n;
+          }
+          while (n < maxLen) {
+            if (st->pending.isEmpty()) {
+              if (st->done || !st->reader.next(r)) {
+                st->done = true;
+                break;
+              }
+              JsonDocument d;
+              storage::recordToJson(r, d.to<JsonObject>());
+              serializeJson(d, st->pending);
+              st->pending += '\n';
+            }
+            size_t take = std::min(maxLen - n, (size_t)st->pending.length());
+            memcpy(buf + n, st->pending.c_str(), take);
+            st->pending.remove(0, take);
+            n += take;
+          }
+          return n;
+        });
+    req->send(res);
   });
 
   s_server.on("/api/events", HTTP_GET, [](AsyncWebServerRequest* req) {

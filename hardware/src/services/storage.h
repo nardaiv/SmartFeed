@@ -4,6 +4,7 @@
 //   NVS:      small critical values; each module keeps its own Preferences namespace
 // Also owns TaskStorage: drains logQueue/eventQueue, writes flash, fans events out to listeners.
 #include <ArduinoJson.h>
+#include <FS.h>
 
 #include "core/app_state.h"
 
@@ -54,6 +55,21 @@ uint16_t crc16(const uint8_t* data, size_t len);
 String logPathForDay(uint32_t ts);
 size_t usedPercent();
 String wwwVersion();
+
+// Iterates raw records with from <= ts < to across the daily files, skipping records with a bad CRC
+// (torn writes after a power cut). Used by /api/logs, the BLE logs characteristic and the cloud backlog.
+class LogReader {
+ public:
+  LogReader(uint32_t from, uint32_t to);
+  bool next(LogRecord& out);
+
+ private:
+  uint32_t from_, to_, day_;
+  fs::File file_;
+};
+
+bool recordValid(const LogRecord& r);
+void recordToJson(const LogRecord& r, JsonObject o);   // LogRecord JSON shape from protocol.md §1
 
 void startTask();                   // TaskStorage
 void drain();                       // synchronously write everything queued (before deep sleep)

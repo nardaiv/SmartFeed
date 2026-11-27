@@ -1,7 +1,6 @@
 // 🟥 MUST: feeding history log. 🟦 EXT: client-side habit analytics (the ESP32 only stores raw data).
 import { useEffect, useState } from "react";
 import { appetiteAlert, dailySummaries, daysUntilEmpty, detectMeals, type DaySummary, type Meal } from "../lib/analytics";
-import { dayKey } from "../lib/logs";
 import type { Transport } from "../lib/transport";
 import type { FeederEvent, LogRecord } from "../lib/types";
 import { Bars } from "../components/Bars";
@@ -15,9 +14,7 @@ export function History({ transport, events }: { transport: Transport; events: F
   useEffect(() => {
     (async () => {
       const now = Math.floor(Date.now() / 1000);
-      const days = Array.from({ length: 7 }, (_, i) => dayKey(now - i * 86400));
-      const chunks = await Promise.all(days.map((d) => transport.logs(d).catch(() => [])));
-      setRecords(chunks.flat());
+      setRecords(await transport.logs(now - 7 * 86400, now + 1).catch(() => []));
       setAllEvents(await transport.events().catch(() => events));
       setEmptyMm((await transport.getConfig().catch(() => null))?.hopper.empty_mm ?? 250);
       setLoading(false);
