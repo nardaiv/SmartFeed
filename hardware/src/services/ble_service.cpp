@@ -50,7 +50,7 @@ static bool notifyRaw(NimBLECharacteristic* c, const uint8_t* data, size_t len) 
 
 static void notifyChunked(NimBLECharacteristic* c, const String& json) {
   if (!s_server || s_server->getConnectedCount() == 0) return;
-  const size_t maxPayload = std::max<int>(20, s_mtu - 3 - 1);
+  const size_t maxPayload = std::max<int>(1, s_mtu - 3 - 1);  // MTU 23: 19 B + flags = the 20 B ATT limit
   uint8_t buf[514];
   size_t off = 0;
   do {
@@ -66,16 +66,24 @@ static void notifyChunked(NimBLECharacteristic* c, const String& json) {
 // tools like nRF Connect); otherwise byte 0 is the flags byte. Returns true when a message is complete.
 struct Reassembler {
   String buf;
+  bool discarding = false;  // dropping an oversized message until its last chunk
   bool feed(const NimBLEAttValue& v, String& out) {
     if (v.length() == 0) return false;
-    if (v.data()[0] == '{' && buf.isEmpty()) {
+    if (v.data()[0] == '{' && buf.isEmpty() && !discarding) {
       out = String(reinterpret_cast<const char*>(v.data()), v.length());
       return true;
     }
     bool more = v.data()[0] & 1;
-    buf.concat(reinterpret_cast<const char*>(v.data() + 1), v.length() - 1);
-    if (buf.length() > 4096) { buf = ""; return false; }  // refuse runaway messages
+    if (!discarding) buf.concat(reinterpret_cast<const char*>(v.data() + 1), v.length() - 1);
+    if (buf.length() > 4096) {  // refuse runaway messages
+      buf = "";
+      discarding = true;
+    }
     if (more) return false;
+    if (discarding) {
+      discarding = false;
+      return false;
+    }
     out = buf;
     buf = "";
     return true;
