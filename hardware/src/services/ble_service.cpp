@@ -104,10 +104,10 @@ class WifiCallbacks : public NimBLECharacteristicCallbacks {
   void onWrite(NimBLECharacteristic* c, NimBLEConnInfo&) override {
     JsonDocument d;
     if (deserializeJson(d, c->getValue().c_str())) return;
-    bool ok = network::saveCredentials(d["ssid"] | "", d["pass"] | "");
-    notifyChunked(s_wifi, ok ? R"({"state":"saved","next":"reboot"})" : R"({"state":"fail"})");
-    // TODO(Phase 9): test STA connection first and report {"state":"ok","ip":...}
-    if (ok) power::requestReboot();
+    // Notifies {"state":"connecting"} then {"state":"ok","ip":...} (followed by a reboot) or {"state":"fail",...}
+    bool started = network::provisionAsync(d["ssid"] | "", d["pass"] | "",
+                                           [](const String& json) { notifyChunked(s_wifi, json); });
+    if (!started) notifyChunked(s_wifi, R"({"state":"fail","error":"bad ssid/password or busy"})");
   }
 };
 

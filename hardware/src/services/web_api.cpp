@@ -192,18 +192,15 @@ static void routes() {
 
   auto* wifi = new AsyncCallbackJsonWebHandler("/api/wifi", [](AsyncWebServerRequest* req, JsonVariant& body) {
     if (!authorized(req)) return sendError(req, 401, "unauthorized");
-    if (!network::saveCredentials(body["ssid"] | "", body["pass"] | "")) return sendError(req, 400, "ssid required");
-    JsonDocument d;
-    d["ok"] = true;
-    d["next"] = "rebooting to NORMAL mode";
-    sendJson(req, 200, d);
-    // TODO(Phase 6): test the STA connection before committing, report result over WS.
-    JsonDocument cmd;
-    cmd["cmd"] = "reboot";
-    JsonDocument ack;
-    commands::execute(cmd.as<JsonVariantConst>(), FeedSource::Web, true, ack.to<JsonObject>());
+    // Connection is tested first; poll GET /api/wifi/status for {"state":"ok","ip":...} or "fail".
+    if (!network::provisionAsync(body["ssid"] | "", body["pass"] | "")) return sendError(req, 400, "bad ssid/password or busy");
+    req->send(202, "application/json", network::provisionStatusJson());
   });
   s_server.addHandler(wifi);
+
+  s_server.on("/api/wifi/status", HTTP_GET, [](AsyncWebServerRequest* req) {
+    req->send(200, "application/json", network::provisionStatusJson());
+  });
 
   auto* setTime = new AsyncCallbackJsonWebHandler("/api/time", [](AsyncWebServerRequest* req, JsonVariant& body) {
     JsonDocument cmd;

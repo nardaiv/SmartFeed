@@ -10,6 +10,7 @@ export function Setup({ transport }: { transport: Transport }) {
   const [pass, setPass] = useState("");
   const [state, setState] = useState<"scan" | "form" | "saving" | "done" | "error">("scan");
   const [err, setErr] = useState("");
+  const [ip, setIp] = useState("");
 
   const scan = () => {
     setState("scan");
@@ -26,9 +27,19 @@ export function Setup({ transport }: { transport: Transport }) {
     await transport.command({ cmd: "set_time", args: { epoch: Math.floor(Date.now() / 1000) } }).catch(() => {});
     const res = await fetch("/api/wifi", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ssid, pass }),
-    });
-    if (res.ok) setState("done");
-    else { setErr(`HTTP ${res.status}`); setState("error"); }
+    }).catch(() => null);
+    if (!res || !res.ok) { setErr(res ? `HTTP ${res.status}` : "feeder unreachable"); setState("error"); return; }
+
+    // The feeder tests the connection (up to 15 s). Its hotspot can briefly drop while the radio
+    // switches channel, so poll and tolerate failed requests.
+    for (let i = 0; i < 40; i++) {
+      await new Promise((r) => setTimeout(r, 1000));
+      const st = await fetch("/api/wifi/status").then((r) => r.json()).catch(() => null);
+      if (st?.state === "ok") { setIp(st.ip); setState("done"); return; }
+      if (st?.state === "fail") { setErr(st.error ?? "could not connect"); setState("error"); return; }
+    }
+    setErr("no answer from the feeder: check its screen");
+    setState("error");
   };
 
   return (
@@ -51,15 +62,15 @@ export function Setup({ transport }: { transport: Transport }) {
           </div>
         </section>
       )}
-      {state === "saving" && <p>Saving…</p>}
+      {state === "saving" && <p>Testing the connection to <strong>{ssid}</strong>… (up to 15 s)</p>}
       {state === "done" && (
         <section className="card">
-          <p>✓ Saved. The feeder is restarting and joining <strong>{ssid}</strong>.</p>
+          <p>✓ Connected to <strong>{ssid}</strong> (IP {ip}). The feeder is restarting in normal mode.</p>
           <p>Reconnect this device to your home Wi-Fi and open <a href="http://petfeeder.local">http://petfeeder.local</a>
-            {" "}(or the IP shown on the feeder's screen, Network page).</p>
+            {" "}or <a href={`http://${ip}`}>http://{ip}</a>.</p>
         </section>
       )}
-      {state === "error" && <p className="banner low">Error: {err} <button onClick={scan}>Retry</button></p>}
+      {state === "error" && <p className="banner low">Error: {err} <button onClick={() => setState("form")}>Try again</button></p>}
       <p className="muted small">Prefer the app? Open the Pet Feeder Android app and choose "Set up over Bluetooth".</p>
     </div>
   );

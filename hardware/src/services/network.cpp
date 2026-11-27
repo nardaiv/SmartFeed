@@ -137,6 +137,78 @@ void begin(PowerMode mode) {
   webapi::begin(mode);
 }
 
+// ------------------------------------------------------------ provisioning
+
+enum class Prov : uint8_t { Idle, Connecting, Ok, Fail };
+static volatile Prov s_prov = Prov::Idle;
+static char s_provIp[16] = "";
+static char s_provErr[40] = "";
+struct ProvArgs { String ssid, pass; ProvisionReport report; };
+
+String provisionStatusJson() {
+  static const char* names[] = {"idle", "connecting", "ok", "fail"};
+  JsonDocument d;
+  d["state"] = names[static_cast<uint8_t>(s_prov)];
+  if (s_prov == Prov::Ok) d["ip"] = s_provIp;
+  if (s_prov == Prov::Fail) d["error"] = s_provErr;
+  String out;
+  serializeJson(d, out);
+  return out;
+}
+
+static void provTask(void* p) {
+  auto* a = static_cast<ProvArgs*>(p);
+  auto report = [a] { if (a->report) a->report(provisionStatusJson()); };
+  report();  // connecting
+
+  if (WiFi.getMode() == WIFI_MODE_AP) WiFi.mode(WIFI_AP_STA);
+  WiFi.disconnect(false, false);
+  WiFi.begin(a->ssid.c_str(), a->pass.c_str());
+  uint32_t start = millis();
+  wl_status_t st = WL_IDLE_STATUS;
+  while (millis() - start < 15000) {
+    st = WiFi.status();
+    if (st == WL_CONNECTED || st == WL_CONNECT_FAILED || st == WL_NO_SSID_AVAIL) break;
+    vTaskDelay(pdMS_TO_TICKS(250));
+  }
+
+  if (st == WL_CONNECTED) {
+    saveCredentials(a->ssid.c_str(), a->pass.c_str());
+    strlcpy(s_provIp, WiFi.localIP().toString().c_str(), sizeof s_provIp);
+    s_prov = Prov::Ok;
+    report();
+    vTaskDelay(pdMS_TO_TICKS(5000));  // let the client poll "ok" and show the IP
+    Preferences pm;                    // leave SETUP: next boot is NORMAL
+    pm.begin("power", false);
+    pm.putUChar("mode", static_cast<uint8_t>(PowerMode::Normal));
+    pm.end();
+    ESP.restart();
+  }
+
+  strlcpy(s_provErr,
+          st == WL_NO_SSID_AVAIL ? "network not found" : st == WL_CONNECT_FAILED ? "wrong password?" : "timed out",
+          sizeof s_provErr);
+  s_prov = Prov::Fail;
+  WiFi.disconnect(false, false);
+  if (s_mode == PowerMode::Normal && hasCredentials()) {  // changing networks failed: go back to the old one
+    Preferences pw;
+    pw.begin("wifi", true);
+    String ssid = pw.getString("ssid", ""), pass = pw.getString("pass", "");
+    pw.end();
+    WiFi.begin(ssid.c_str(), pass.c_str());
+  }
+  report();
+  delete a;
+  vTaskDelete(nullptr);
+}
+
+bool provisionAsync(const String& ssid, const String& pass, ProvisionReport report) {
+  if (ssid.isEmpty() || ssid.length() > 32 || pass.length() > 64 || s_prov == Prov::Connecting) return false;
+  s_prov = Prov::Connecting;
+  s_provIp[0] = s_provErr[0] = 0;
+  return xTaskCreatePinnedToCore(provTask, "prov", 4096, new ProvArgs{ssid, pass, report}, 2, nullptr, 0) == pdPASS;
+}
+
 static void task(void*) {
   wdt::subscribe();
   uint32_t lastRssi = 0;
