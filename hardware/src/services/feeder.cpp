@@ -8,6 +8,7 @@
 #include "core/watchdog.h"
 #include "drivers/buzzer.h"
 #include "drivers/gate_servo.h"
+#include "services/sensors.h"
 #include "services/storage.h"
 #include "services/timekeeper.h"
 
@@ -23,6 +24,10 @@ static float s_target = 0;
 static float s_startG = 0;
 static uint32_t s_startMs = 0;
 static uint8_t s_retries = 0;
+
+// Interrupted-feed recovery (power cut / WDT reset mid-feed), resolved once the scale has a reading.
+struct Recovery { bool pending; uint8_t slot; float target; float startG; };
+static Recovery s_recovery{};
 
 // ------------------------------------------------------------- helpers ---
 
@@ -126,6 +131,7 @@ uint32_t nextFeed(uint32_t now, uint8_t& slot, float& grams) {
 
 static void checkSchedule() {
   if (!timekeeper::valid()) return;  // never feed on a 1970 clock
+  if (s_recovery.pending) return;    // resolve an interrupted feed first
   uint32_t now = time(nullptr);
   storage::Config c = storage::config();
   time_t t = now;
@@ -226,6 +232,23 @@ static void step() {
   }
 }
 
+// Policy (plan.md §6.2): never repeat a whole meal after a reset. Only top up when less than half of the
+// target reached the bowl, and only up to the original target, so a reset can't double-feed.
+static void resolveRecovery() {
+  if (!s_recovery.pending || !sensors::hasFreshSample()) return;
+  s_recovery.pending = false;
+  // The interrupted slot counts as fed today, otherwise checkSchedule() would start the full meal again.
+  if (timekeeper::valid()) markSlotFed(s_recovery.slot, time(nullptr));
+  float dispensed = bowl() - s_recovery.startG;
+  if (dispensed >= s_recovery.target * 0.5f) {
+    log_i("interrupted feed had dispensed %.1f g of %.1f g: no top-up", dispensed, s_recovery.target);
+    return;
+  }
+  float topUp = s_recovery.target - (dispensed > 0 ? dispensed : 0);
+  log_w("interrupted feed: topping up %.1f g", topUp);
+  app::requestFeed(topUp, FeedSource::Schedule, s_recovery.slot);
+}
+
 static void task(void*) {
   wdt::subscribe();
   uint32_t lastScheduleCheck = 0;
@@ -233,6 +256,7 @@ static void task(void*) {
     ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(250));  // woken by the 100 ms ISR
     wdt::feed();
     step();
+    if (s_state == FeederState::Idle) resolveRecovery();
     if (s_state == FeederState::Idle && millis() - lastScheduleCheck > 1000) {
       lastScheduleCheck = millis();
       checkSchedule();
@@ -249,13 +273,14 @@ void begin() {
   bool wasFeeding = p.getBool("in_prog", false);
   uint8_t slot = p.getUChar("ip_slot", 0);
   float target = p.getFloat("ip_target", 0);
+  float startG = p.getFloat("ip_start", 0);
   p.end();
   if (wasFeeding) {
     log_w("feed was interrupted by a reset (slot %u)", slot);
     app::postEvent(EventType::FeedInterrupted, FeedSource::Schedule, target, 0, slot);
     s_req.slot = slot;
     persistInProgress(false);
-    // Policy: no automatic re-feed. TODO(Phase 3): re-feed if bowl < 50 % of target once the scale is up.
+    s_recovery = {true, slot, target, startG};  // decided in resolveRecovery() once the scale is up
   }
 }
 
