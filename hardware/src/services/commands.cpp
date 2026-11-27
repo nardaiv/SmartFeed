@@ -1,5 +1,7 @@
 #include "commands.h"
 
+#include "core/json_codec.h"
+
 #include "drivers/buzzer.h"
 #include "drivers/scale.h"
 #include "services/cloud_link.h"
@@ -53,6 +55,9 @@ void execute(JsonVariantConst cmd, FeedSource src, bool local, JsonObject ack) {
     bool fw = strcmp(target, "www") != 0;
     bool www = strcmp(target, "firmware") != 0;
     if (!ota::startAsync(fw, www)) return fail(ack, "busy or no update");
+  } else if (!strcmp(name, "get_info")) {
+    // BLE has no /api/info: the app asks with this command and reads ack.info.
+    codec::info(ack["info"].to<JsonObject>());
   } else if (!strcmp(name, "get_config")) {
     storage::configToJson(storage::config(), ack["config"].to<JsonObject>());
   } else if (!strcmp(name, "set_config")) {
