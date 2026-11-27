@@ -5,6 +5,12 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+// Android push (FCM) is optional: drop your Firebase project's google-services.json into app/ to turn it on.
+// Without it the app builds and works the same, and remote alerts can use ntfy instead (devlog #40).
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 android {
     namespace = "dev.petfeeder.app"
     // Android 17 QPR2 (API 37.2): current AndroidX (Compose 1.13) needs >= 37.1.
@@ -64,6 +70,8 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.messaging)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

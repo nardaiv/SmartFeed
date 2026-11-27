@@ -20,7 +20,11 @@ class Prefs(private val context: Context) {
         val cloudUrl = stringPreferencesKey("cloud_url")
         val cloudToken = stringPreferencesKey("cloud_token")
         val ntfyTopic = stringPreferencesKey("ntfy_topic")
+        val fcmToken = stringPreferencesKey("fcm_token")
     }
+
+    suspend fun fcmToken(): String? = context.store.data.first()[K.fcmToken]
+    suspend fun setFcmToken(t: String) = context.store.edit { it[K.fcmToken] = t }
 
     suspend fun cloudUrl(): String? = context.store.data.first()[K.cloudUrl]
     suspend fun cloudToken(): String? = context.store.data.first()[K.cloudToken]

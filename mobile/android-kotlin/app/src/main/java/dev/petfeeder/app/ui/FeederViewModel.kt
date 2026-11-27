@@ -10,6 +10,7 @@ import dev.petfeeder.app.cloud.CloudClient
 import dev.petfeeder.app.cloud.CloudDevice
 import dev.petfeeder.app.ota.BleOta
 import dev.petfeeder.app.ota.OtaService
+import dev.petfeeder.app.push.Fcm
 import dev.petfeeder.app.transport.CloudTransport
 import dev.petfeeder.app.update.FirmwareDownloader
 import java.security.SecureRandom
@@ -66,6 +67,8 @@ data class CloudUi(
     val devices: List<CloudDevice> = emptyList(),
     val claimCode: String? = null,
     val ntfyTopic: String? = null,
+    val fcmAvailable: Boolean = false,
+    val fcmRegistered: Boolean = false,
     val busy: Boolean = false,
 )
 
@@ -97,7 +100,8 @@ class FeederViewModel(app: Application) : AndroidViewModel(app) {
             val url = prefs.cloudUrl() ?: BuildConfig.DEFAULT_CLOUD_URL
             val token = prefs.cloudToken()
             cloudClient = CloudClient(LanTransport.defaultClient, url, token)
-            _cloud.value = CloudUi(url = url, loggedIn = token != null, ntfyTopic = prefs.ntfyTopic())
+            _cloud.value = CloudUi(url = url, loggedIn = token != null, ntfyTopic = prefs.ntfyTopic(), fcmAvailable = Fcm.available(app))
+            if (token != null) registerFcm()
         }
     }
 
@@ -167,12 +171,19 @@ class FeederViewModel(app: Application) : AndroidViewModel(app) {
         prefs.setCloud(c.serverUrl, token)
         _cloud.update { it.copy(url = c.serverUrl, loggedIn = true) }
         cloudDevices()
+        registerFcm()
     }
 
     fun cloudLogout() = cloudSafe { c ->
         c.logout()
         prefs.setCloud(c.serverUrl, null)
-        _cloud.update { CloudUi(url = c.serverUrl, ntfyTopic = it.ntfyTopic) }
+        _cloud.update { CloudUi(url = c.serverUrl, ntfyTopic = it.ntfyTopic, fcmAvailable = it.fcmAvailable) }
+    }
+
+    /** Android push for this phone, when the build includes Firebase (google-services.json). */
+    private fun registerFcm() = cloudSafe {
+        Fcm.requestRegistration(getApplication())             // a fresh token also arrives via FcmService
+        if (Fcm.syncWithCloud(getApplication())) _cloud.update { it.copy(fcmRegistered = true) }
     }
 
     fun cloudDevices() = cloudSafe { c -> _cloud.update { it.copy(devices = c.devices()) } }

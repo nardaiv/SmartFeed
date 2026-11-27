@@ -78,6 +78,14 @@ fun CloudDialog(vm: FeederViewModel, ui: UiState, onClose: () -> Unit) {
                     cloud.claimCode?.let { Text("Claim code sent: $it (valid 10 min)") }
                     HorizontalDivider()
                     Text("Alerts while away", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        when {
+                            cloud.fcmRegistered -> "Android push: on for this phone."
+                            cloud.fcmAvailable -> "Android push: registering…"
+                            else -> "Android push isn't built into this copy of the app (no Firebase config). Use ntfy below."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                     if (cloud.ntfyTopic == null) {
                         Button(onClick = vm::enableNtfyAlerts) { Text("Get alerts with ntfy") }
                         Text("Free, no Google account. Install the ntfy app, then subscribe to the topic shown here.", style = MaterialTheme.typography.bodySmall)
