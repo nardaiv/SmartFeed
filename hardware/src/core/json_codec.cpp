@@ -5,6 +5,7 @@
 #include <time.h>
 
 #include "app_config.h"
+#include "services/local_auth.h"
 #include "services/storage.h"
 
 namespace codec {
@@ -31,6 +32,7 @@ void info(JsonObject o) {
   cloud["enabled"] = c.cloudEnabled;
   cloud["url"] = c.cloudUrl;
   o["ota_repo"] = c.otaRepo;
+  o["pin_set"] = localauth::pinSet();
 }
 
 void status(JsonObject o, const Status& s) {

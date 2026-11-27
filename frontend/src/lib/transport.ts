@@ -19,7 +19,22 @@ export interface Transport {
   subscribe(h: FrameHandler): () => void;    // live status/events; returns unsubscribe
 }
 
+// ---- local PIN session (docs/protocol.md §2: optional PIN → Bearer token) ----
+const TOKEN_KEY = "pf.token";
+export const AUTH_REQUIRED_EVENT = "pf-auth-required";
+export const getToken = () => localStorage.getItem(TOKEN_KEY) ?? "";
+export const setToken = (t: string) => (t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY));
+
+/** fetch() against the feeder with the session token attached. */
+export function localFetch(url: string, init: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(init.headers);
+  const t = getToken();
+  if (t) headers.set("Authorization", `Bearer ${t}`);
+  return fetch(url, { ...init, headers });
+}
+
 async function json<T>(res: Response): Promise<T> {
+  if (res.status === 401) window.dispatchEvent(new Event(AUTH_REQUIRED_EVENT));
   if (!res.ok) {
     let msg = `${res.status}`;
     try { msg = (await res.json()).error ?? msg; } catch { /* not JSON */ }
@@ -33,13 +48,13 @@ function parseNdjson<T>(text: string): T[] {
 }
 
 /** Reconnecting WebSocket with exponential backoff. */
-function liveSocket(url: string, onFrame: FrameHandler): () => void {
+function liveSocket(url: string, onFrame: FrameHandler, onOpen?: (ws: WebSocket) => void): () => void {
   let ws: WebSocket | null = null;
   let closed = false;
   let delay = 1000;
   const connect = () => {
     ws = new WebSocket(url);
-    ws.onopen = () => { delay = 1000; };
+    ws.onopen = () => { delay = 1000; onOpen?.(ws!); };
     ws.onmessage = (m) => { try { onFrame(JSON.parse(m.data)); } catch { /* ignore */ } };
     ws.onclose = () => {
       if (closed) return;
@@ -55,11 +70,11 @@ export class LocalTransport implements Transport {
   readonly kind = "local" as const;
   constructor(private base = "") {}
 
-  info() { return fetch(`${this.base}/api/info`).then(json<Info>); }
-  status() { return fetch(`${this.base}/api/status`).then(json<Status>); }
-  getConfig() { return fetch(`${this.base}/api/config`).then(json<Config>); }
+  info() { return localFetch(`${this.base}/api/info`).then(json<Info>); }
+  status() { return localFetch(`${this.base}/api/status`).then(json<Status>); }
+  getConfig() { return localFetch(`${this.base}/api/config`).then(json<Config>); }
   putConfig(c: Partial<Config>) {
-    return fetch(`${this.base}/api/config`, {
+    return localFetch(`${this.base}/api/config`, {
       method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(c),
     }).then(json<Config>);
   }
@@ -68,29 +83,33 @@ export class LocalTransport implements Transport {
     const rest: Record<string, string> = { feed: "/api/feed", set_mode: "/api/mode", ota_start: "/api/ota/start" };
     const path = rest[c.cmd];
     if (path) {
-      return fetch(`${this.base}${path}`, {
+      return localFetch(`${this.base}${path}`, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(c.args ?? {}),
       }).then(json<Ack>);
     }
     if (c.cmd === "set_time") {
-      return fetch(`${this.base}/api/time`, {
+      return localFetch(`${this.base}/api/time`, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(c.args),
       }).then(json<Ack>);
     }
-    return fetch(`${this.base}/api/${c.cmd}`, { method: "POST" }).then(json<Ack>);
+    return localFetch(`${this.base}/api/${c.cmd}`, { method: "POST" }).then(json<Ack>);
   }
-  async logDays() { return (await fetch(`${this.base}/api/logs`).then(json<{ days: string[] }>)).days; }
+  async logDays() { return (await localFetch(`${this.base}/api/logs`).then(json<{ days: string[] }>)).days; }
   async logs(from: number, to: number) {
     // Binary is ~4x smaller than NDJSON; the device streams it in chunks.
-    const res = await fetch(`${this.base}/api/logs?from=${from}&to=${to}`);
+    const res = await localFetch(`${this.base}/api/logs?from=${from}&to=${to}`);
     if (!res.ok) throw new Error(`logs ${res.status}`);
     return decodeRecords(await res.arrayBuffer());
   }
-  async events() { return parseNdjson<FeederEvent>(await (await fetch(`${this.base}/api/events`)).text()); }
+  async events() { return parseNdjson<FeederEvent>(await (await localFetch(`${this.base}/api/events`)).text()); }
   subscribe(h: FrameHandler) {
     const proto = location.protocol === "https:" ? "wss" : "ws";
     const host = this.base ? new URL(this.base).host : location.host;
-    return liveSocket(`${proto}://${host}/ws`, h);
+    // With a PIN set, commands over the socket need {"t":"auth"} first; status works regardless.
+    return liveSocket(`${proto}://${host}/ws`, h, (ws) => {
+      const t = getToken();
+      if (t) ws.send(JSON.stringify({ t: "auth", d: { token: t } }));
+    });
   }
 }
 

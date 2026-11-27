@@ -1,7 +1,8 @@
 // One UI, two targets. The device build talks to the ESP32 directly (no account).
 // The cloud build first needs a login and a device choice, then uses the same pages via CloudTransport.
 import { useEffect, useMemo, useState } from "react";
-import { CloudTransport, LocalTransport, type Transport } from "./lib/transport";
+import { AUTH_REQUIRED_EVENT, CloudTransport, LocalTransport, type Transport } from "./lib/transport";
+import { PinPrompt } from "./components/PinPrompt";
 import { useFeeder } from "./lib/useFeeder";
 import type { Info } from "./lib/types";
 import { Dashboard } from "./pages/Dashboard";
@@ -35,8 +36,16 @@ function CloudApp() {
 function DeviceApp({ transport, onBack }: { transport: Transport; onBack?: () => void }) {
   const [tab, setTab] = useState<Tab>("home");
   const [info, setInfo] = useState<Info | null>(null);
+  const [needPin, setNeedPin] = useState(false);
+  const [session, setSession] = useState(0);  // bumps after unlocking so pages reload
   const live = useFeeder(transport);
-  useEffect(() => { transport.info().then(setInfo).catch(() => {}); }, [transport]);
+  useEffect(() => { transport.info().then(setInfo).catch(() => {}); }, [transport, session]);
+  useEffect(() => {
+    if (transport.kind !== "local") return;
+    const onAuth = () => setNeedPin(true);
+    window.addEventListener(AUTH_REQUIRED_EVENT, onAuth);
+    return () => window.removeEventListener(AUTH_REQUIRED_EVENT, onAuth);
+  }, [transport]);
 
   if (info?.mode === "setup" && transport.kind === "local") return <Setup transport={transport} />;
 
@@ -55,11 +64,12 @@ function DeviceApp({ transport, onBack }: { transport: Transport; onBack?: () =>
           </button>
         </div>
       )}
-      <main>
+      {needPin && <PinPrompt onCancel={() => setNeedPin(false)} onDone={() => { setNeedPin(false); setSession((n) => n + 1); }} />}
+      <main key={session}>
         {tab === "home" && <Dashboard transport={transport} live={live} />}
         {tab === "schedule" && <Schedule transport={transport} />}
         {tab === "history" && <History transport={transport} events={live.events} />}
-        {tab === "settings" && <Settings transport={transport} info={info} ota={live.ota} />}
+        {tab === "settings" && <Settings transport={transport} info={info} ota={live.ota} onInfoChange={() => transport.info().then(setInfo).catch(() => {})} />}
       </main>
       <nav>
         {TABS.map(([id, label]) => (

@@ -15,6 +15,7 @@ export interface Info {
   time_synced: boolean;
   cloud: { enabled: boolean; url: string };
   ota_repo: string;
+  pin_set?: boolean;
 }
 
 export interface Status {

@@ -8,9 +8,11 @@
 #include <time.h>
 
 #include <memory>
+#include <set>
 
 #include "core/json_codec.h"
 #include "services/commands.h"
+#include "services/local_auth.h"
 #include "services/network.h"
 #include "services/ota.h"
 #include "services/storage.h"
@@ -36,8 +38,19 @@ static void sendError(AsyncWebServerRequest* req, int code, const char* msg) {
   sendJson(req, code, d);
 }
 
-// TODO(Phase 6): PIN -> session token. Until a PIN is set, the LAN is trusted (easy setup).
-static bool authorized(AsyncWebServerRequest*) { return true; }
+static std::set<uint32_t> s_authedWs;  // WS client ids that sent a valid {"t":"auth"} frame (AsyncTCP task only)
+
+// Optional PIN (services/local_auth): with no PIN set everything on the LAN is allowed.
+static bool authorized(AsyncWebServerRequest* req) {
+  String token;
+  if (req->hasHeader("Authorization")) {
+    String h = req->getHeader("Authorization")->value();
+    if (h.startsWith("Bearer ")) token = h.substring(7);
+  } else if (req->hasParam("token")) {
+    token = req->getParam("token")->value();
+  }
+  return localauth::checkToken(token);
+}
 
 static void runCommand(AsyncWebServerRequest* req, JsonVariantConst cmd) {
   if (!authorized(req)) return sendError(req, 401, "unauthorized");
@@ -68,15 +81,31 @@ static void jsonCommand(const char* path, const char* name) {
 
 static void onWsEvent(AsyncWebSocket*, AsyncWebSocketClient* client, AwsEventType type, void* arg, uint8_t* data,
                       size_t len) {
-  if (type == WS_EVT_CONNECT) {
+  if (type == WS_EVT_DISCONNECT) {
+    s_authedWs.erase(client->id());
+  } else if (type == WS_EVT_CONNECT) {
     client->text(codec::frame("status", [](JsonObject d) { codec::status(d, app::snapshot()); }));
   } else if (type == WS_EVT_DATA) {
     auto* info = static_cast<AwsFrameInfo*>(arg);
     if (!(info->final && info->index == 0 && info->len == len && info->opcode == WS_TEXT)) return;
     JsonDocument in;
     if (deserializeJson(in, data, len)) return;
-    if (strcmp(in["t"] | "", "cmd") != 0) return;
+    const char* t = in["t"] | "";
+    if (!strcmp(t, "auth")) {
+      bool ok = localauth::checkToken(in["d"]["token"] | "");
+      if (ok) s_authedWs.insert(client->id());
+      client->text(codec::frame("auth", [ok](JsonObject d) { d["ok"] = ok; }));
+      return;
+    }
+    if (strcmp(t, "cmd") != 0) return;
     JsonDocument ack;
+    if (localauth::pinSet() && !s_authedWs.count(client->id())) {
+      ack["id"] = in["d"]["id"] | "";
+      ack["ok"] = false;
+      ack["error"] = "unauthorized";
+      client->text(codec::frame("ack", [&](JsonObject d) { d.set(ack.as<JsonObjectConst>()); }));
+      return;
+    }
     commands::execute(in["d"], FeedSource::Web, true, ack.to<JsonObject>());
     client->text(codec::frame("ack", [&](JsonObject d) { d.set(ack.as<JsonObjectConst>()); }));
   }
@@ -198,11 +227,42 @@ static void routes() {
   });
   s_server.addHandler(wifi);
 
+  auto* login = new AsyncCallbackJsonWebHandler("/api/auth", [](AsyncWebServerRequest* req, JsonVariant& body) {
+    uint32_t retry = 0;
+    String token = localauth::login(body["pin"] | "", retry);
+    if (token.isEmpty()) {
+      if (retry) {
+        AsyncWebServerResponse* r = req->beginResponse(429, "application/json", R"({"ok":false,"error":"too many attempts"})");
+        r->addHeader("Retry-After", String(retry));
+        return req->send(r);
+      }
+      return sendError(req, 401, "wrong PIN");
+    }
+    JsonDocument d;
+    d["ok"] = true;
+    d["token"] = token;
+    sendJson(req, 200, d);
+  });
+  s_server.addHandler(login);
+
+  // Set / change / remove ("") the PIN. Needs a valid session once a PIN exists.
+  auto* setPin = new AsyncCallbackJsonWebHandler("/api/auth/pin", [](AsyncWebServerRequest* req, JsonVariant& body) {
+    if (!authorized(req)) return sendError(req, 401, "unauthorized");
+    if (!localauth::setPin(body["pin"] | "")) return sendError(req, 400, "PIN must be 4-8 digits");
+    JsonDocument d;
+    d["ok"] = true;
+    d["pin_set"] = localauth::pinSet();
+    sendJson(req, 200, d);
+  });
+  s_server.addHandler(setPin);
+
   s_server.on("/api/wifi/status", HTTP_GET, [](AsyncWebServerRequest* req) {
     req->send(200, "application/json", network::provisionStatusJson());
   });
 
   auto* setTime = new AsyncCallbackJsonWebHandler("/api/time", [](AsyncWebServerRequest* req, JsonVariant& body) {
+    // Anyone on the LAN may fix an unsynchronised clock; changing a synced clock needs the PIN.
+    if (timekeeper::synced() && !authorized(req)) return sendError(req, 401, "unauthorized");
     JsonDocument cmd;
     cmd["cmd"] = "set_time";
     cmd["args"]["epoch"] = body["epoch"];
@@ -227,6 +287,7 @@ static void routes() {
   s_server.on(
       "/api/ota/upload", HTTP_POST,
       [](AsyncWebServerRequest* req) {
+        if (!authorized(req)) return sendError(req, 401, "unauthorized");
         bool ok = !Update.hasError();
         JsonDocument d;
         d["ok"] = ok;

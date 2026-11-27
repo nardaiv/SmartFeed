@@ -20,6 +20,7 @@
 #include "pins.h"
 #include "services/feeder.h"
 #include "services/gui.h"
+#include "services/local_auth.h"
 #include "services/sensors.h"
 #include "services/storage.h"
 #include "services/timekeeper.h"
@@ -169,6 +170,9 @@ static void apply(Request r) {
       ESP.restart();
       return;
     case Request::Setup:
+      // Only reachable with the physical 10 s button hold, which proves physical access, so this is
+      // also the "forgot my PIN" recovery path.
+      localauth::setPin("");
       saveMode(PowerMode::Setup);
       gui::message("SETUP mode", "restarting...", 1500);
       vTaskDelay(pdMS_TO_TICKS(1500));

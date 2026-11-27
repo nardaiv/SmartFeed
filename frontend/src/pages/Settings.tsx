@@ -1,16 +1,36 @@
 // Settings: device info, power mode, firmware updates (GitHub API check), cloud pairing, notifications.
 import { useEffect, useState } from "react";
 import { compareSemver, latestRelease, type ReleaseInfo } from "../lib/github";
-import type { Transport } from "../lib/transport";
+import { localFetch, setToken, type Transport } from "../lib/transport";
 import type { Info } from "../lib/types";
 
-export function Settings({ transport, info, ota }: { transport: Transport; info: Info | null; ota: { phase: string; pct?: number } | null }) {
+export function Settings({ transport, info, ota, onInfoChange }: {
+  transport: Transport; info: Info | null; ota: { phase: string; pct?: number } | null; onInfoChange?: () => void;
+}) {
   const [release, setRelease] = useState<ReleaseInfo | null>(null);
   const [relErr, setRelErr] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [cloudUrl, setCloudUrl] = useState(info?.cloud.url ?? "");
   const [code, setCode] = useState("");
+  const [pin, setPin] = useState("");
+
+  const savePin = async (value: string) => {
+    const res = await localFetch("/api/auth/pin", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pin: value }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) return setMsg(`PIN: ${body.error ?? res.status}`);
+    // Changing the PIN ends every session, including ours: log back in with the new one.
+    setToken("");
+    if (value) {
+      const login = await fetch("/api/auth", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pin: value }) });
+      if (login.ok) setToken((await login.json()).token);
+    }
+    setPin("");
+    onInfoChange?.();
+    setMsg(value ? "PIN set: control and settings now need it" : "PIN removed");
+  };
 
   useEffect(() => {
     if (!info) return;
@@ -35,7 +55,7 @@ export function Settings({ transport, info, ota }: { transport: Transport; info:
     const form = new FormData();
     form.append("firmware", file);
     setMsg("Uploading…");
-    const res = await fetch("/api/ota/upload", { method: "POST", body: form });
+    const res = await localFetch("/api/ota/upload", { method: "POST", body: form });
     setMsg(res.ok ? "Uploaded, feeder is rebooting" : `Upload failed (${res.status})`);
   };
 
@@ -92,6 +112,21 @@ export function Settings({ transport, info, ota }: { transport: Transport; info:
           <label>Server URL <input value={cloudUrl} onChange={(e) => setCloudUrl(e.target.value)} placeholder="https://cloud.example.com" /></label>
           <label>Pairing code <input value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric" maxLength={6} /></label>
           <button disabled={code.length !== 6} onClick={() => run("cloud_claim", { url: cloudUrl, code })}>Pair</button>
+        </section>
+      )}
+
+      {transport.kind === "local" && (
+        <section className="card">
+          <h2>Local PIN {info.pin_set ? "(on)" : "(off)"}</h2>
+          <p className="muted small">
+            Optional. Anyone on your Wi-Fi can see the status; with a PIN, feeding and settings need it.
+            Bluetooth uses its own pairing code. Forgot it? Hold the feeder's button 10 s.
+          </p>
+          <div className="row">
+            <input type="password" inputMode="numeric" pattern="[0-9]*" maxLength={8} placeholder="4–8 digits" value={pin} onChange={(e) => setPin(e.target.value)} />
+            <button disabled={pin.length < 4} onClick={() => savePin(pin)}>{info.pin_set ? "Change PIN" : "Set PIN"}</button>
+            {info.pin_set && <button onClick={() => confirm("Remove the PIN?") && savePin("")}>Remove</button>}
+          </div>
         </section>
       )}
 

@@ -1,6 +1,6 @@
 // First-time setup in the browser (any gadget): join the feeder's hotspot, then pick home Wi-Fi.
 import { useEffect, useState } from "react";
-import type { Transport } from "../lib/transport";
+import { localFetch, type Transport } from "../lib/transport";
 
 interface Net { ssid: string; rssi: number; secure: boolean }
 
@@ -14,7 +14,7 @@ export function Setup({ transport }: { transport: Transport }) {
 
   const scan = () => {
     setState("scan");
-    fetch("/api/wifi/scan").then((r) => r.json()).then((n: Net[]) => {
+    localFetch("/api/wifi/scan").then((r) => r.json()).then((n: Net[]) => {
       setNets(n.sort((a, b) => b.rssi - a.rssi));
       setState("form");
     }).catch((e) => { setErr(String(e)); setState("error"); });
@@ -25,7 +25,7 @@ export function Setup({ transport }: { transport: Transport }) {
     setState("saving");
     // Give the feeder the correct time right away (the phone/laptop clock).
     await transport.command({ cmd: "set_time", args: { epoch: Math.floor(Date.now() / 1000) } }).catch(() => {});
-    const res = await fetch("/api/wifi", {
+    const res = await localFetch("/api/wifi", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ssid, pass }),
     }).catch(() => null);
     if (!res || !res.ok) { setErr(res ? `HTTP ${res.status}` : "feeder unreachable"); setState("error"); return; }
@@ -34,7 +34,7 @@ export function Setup({ transport }: { transport: Transport }) {
     // switches channel, so poll and tolerate failed requests.
     for (let i = 0; i < 40; i++) {
       await new Promise((r) => setTimeout(r, 1000));
-      const st = await fetch("/api/wifi/status").then((r) => r.json()).catch(() => null);
+      const st = await localFetch("/api/wifi/status").then((r) => r.json()).catch(() => null);
       if (st?.state === "ok") { setIp(st.ip); setState("done"); return; }
       if (st?.state === "fail") { setErr(st.error ?? "could not connect"); setState("error"); return; }
     }
