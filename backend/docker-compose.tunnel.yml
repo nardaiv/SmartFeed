@@ -1,0 +1,27 @@
+# Self-hosting at HOME behind CGNAT (common on Indonesian ISPs): no public IP, no port forwarding.
+# Cloudflare Tunnel makes an outbound connection and gives you https://your-domain.
+#   1. Cloudflare dashboard → Zero Trust → Networks → Tunnels → Create → copy the token
+#   2. Public hostname: feeder.example.com → service http://server:8080
+#   3. Put TUNNEL_TOKEN=... and PUBLIC_URL=https://feeder.example.com in .env
+#   4. docker compose -f docker-compose.tunnel.yml up -d
+services:
+  server:
+    image: ghcr.io/OWNER/petfeeder-server:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      LISTEN_ADDR: ":8080"
+      DATA_DIR: /data
+    volumes:
+      - data:/data
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN}
+    depends_on: [server]
+
+volumes:
+  data:

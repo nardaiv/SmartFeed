@@ -1,0 +1,39 @@
+# Recommended deployment (plan.md Phase 15): server + Caddy with automatic HTTPS.
+#   cp .env.example .env   # set DOMAIN and PUBLIC_URL
+#   docker compose up -d
+# DNS: point an A/AAAA record for $DOMAIN at this machine; open ports 80 and 443.
+services:
+  server:
+    image: ghcr.io/OWNER/petfeeder-server:latest   # or: build: { context: .., dockerfile: backend/Dockerfile }
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      LISTEN_ADDR: ":8080"
+      DATA_DIR: /data
+    volumes:
+      - data:/data
+    healthcheck:
+      test: ["CMD", "/server", "-healthcheck"]   # distroless has no curl
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [server]
+
+volumes:
+  data:
+  caddy_data:
+  caddy_config:

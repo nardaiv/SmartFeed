@@ -1,0 +1,6 @@
+# Caddy gets and renews a Let's Encrypt certificate for $DOMAIN automatically.
+# WebSockets (/v1/device/ws, /api/v1/ws) are proxied transparently.
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy server:8080
+}
