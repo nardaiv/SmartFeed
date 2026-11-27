@@ -216,7 +216,9 @@ static void routes() {
   });
 
   s_server.on("/api/wifi/scan", HTTP_GET, [](AsyncWebServerRequest* req) {
-    req->send(200, "application/json", network::scanJson());  // TODO: async scan (blocks ~2 s)
+    String nets = network::scanJson();  // async: 202 until the scan finishes (~2 s), client polls
+    if (nets.isEmpty()) return req->send(202, "application/json", R"({"scanning":true})");
+    req->send(200, "application/json", nets);
   });
 
   auto* wifi = new AsyncCallbackJsonWebHandler("/api/wifi", [](AsyncWebServerRequest* req, JsonVariant& body) {

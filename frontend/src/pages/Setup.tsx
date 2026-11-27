@@ -14,10 +14,21 @@ export function Setup({ transport }: { transport: Transport }) {
 
   const scan = () => {
     setState("scan");
-    localFetch("/api/wifi/scan").then((r) => r.json()).then((n: Net[]) => {
-      setNets(n.sort((a, b) => b.rssi - a.rssi));
+    (async () => {
+      // The feeder scans asynchronously: 202 while scanning, 200 with the list when done.
+      for (let i = 0; i < 20; i++) {
+        const res = await localFetch("/api/wifi/scan").catch(() => null);
+        if (res?.status === 200) {
+          const n: Net[] = await res.json();
+          setNets(n.sort((a, b) => b.rssi - a.rssi));
+          setState("form");
+          return;
+        }
+        await new Promise((r) => setTimeout(r, 700));
+      }
+      setErr("Wi-Fi scan timed out. You can still type the network name.");
       setState("form");
-    }).catch((e) => { setErr(String(e)); setState("error"); });
+    })();
   };
   useEffect(scan, []);
 
@@ -54,6 +65,7 @@ export function Setup({ transport }: { transport: Transport }) {
               {nets.map((n) => <option key={n.ssid} value={n.ssid}>{n.ssid} ({n.rssi} dBm){n.secure ? " 🔒" : ""}</option>)}
             </select>
           </label>
+          {err && <p className="muted small">{err}</p>}
           <label>Or type it <input value={ssid} onChange={(e) => setSsid(e.target.value)} /></label>
           <label>Password <input type="password" value={pass} onChange={(e) => setPass(e.target.value)} /></label>
           <div className="row">

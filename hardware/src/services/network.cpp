@@ -96,7 +96,13 @@ static void onWifiEvent(WiFiEvent_t event, WiFiEventInfo_t) {
 }
 
 String scanJson() {
-  int n = WiFi.scanNetworks();
+  // Non-blocking: the first call starts an async scan and returns "" (HTTP 202); poll until results arrive.
+  int16_t n = WiFi.scanComplete();
+  if (n == WIFI_SCAN_RUNNING) return "";
+  if (n == WIFI_SCAN_FAILED) {  // never started, or failed: start one now
+    WiFi.scanNetworks(true /*async*/);
+    return "";
+  }
   JsonDocument doc;
   JsonArray arr = doc.to<JsonArray>();
   for (int i = 0; i < n; i++) {
@@ -105,7 +111,7 @@ String scanJson() {
     o["rssi"] = WiFi.RSSI(i);
     o["secure"] = WiFi.encryptionType(i) != WIFI_AUTH_OPEN;
   }
-  WiFi.scanDelete();
+  WiFi.scanDelete();  // next request starts a fresh scan
   String out;
   serializeJson(doc, out);
   return out;

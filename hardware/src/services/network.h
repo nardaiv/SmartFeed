@@ -12,7 +12,7 @@ bool hasCredentials();
 bool saveCredentials(const char* ssid, const char* pass);
 void begin(PowerMode mode);
 void startTask();
-String scanJson();               // [{ssid, rssi, secure}]
+String scanJson();               // [{ssid, rssi, secure}], or "" while an async scan is running
 
 // Provisioning (Phase 6): try the credentials first; save + reboot only if the feeder really joins.
 // `report` gets JSON like {"state":"connecting|ok|fail","ip":"...","error":"..."} (called from a task).
