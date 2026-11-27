@@ -9,6 +9,7 @@ import dev.petfeeder.app.ble.GattClient
 import dev.petfeeder.app.cloud.CloudClient
 import dev.petfeeder.app.cloud.CloudDevice
 import dev.petfeeder.app.ota.BleOta
+import dev.petfeeder.app.ota.OtaService
 import dev.petfeeder.app.transport.CloudTransport
 import dev.petfeeder.app.update.FirmwareDownloader
 import java.security.SecureRandom
@@ -319,8 +320,12 @@ class FeederViewModel(app: Application) : AndroidViewModel(app) {
         val t = transport as? BleTransport ?: return@launchSafe say("Connect over Bluetooth to update this way")
         val rel = _ui.value.release ?: return@launchSafe
         val info = _ui.value.info ?: return@launchSafe
-        fun set(o: OtaUi) = _ui.update { it.copy(ota = o) }
+        fun set(o: OtaUi) {
+            _ui.update { it.copy(ota = o) }
+            if (o.phase.startsWith("send")) OtaService.progress.value = o.pct
+        }
         try {
+            OtaService.start(getApplication())
             set(OtaUi("download"))
             val dl = FirmwareDownloader(LanTransport.defaultClient)
             val manifest = releases.manifest(rel)
@@ -339,6 +344,8 @@ class FeederViewModel(app: Application) : AndroidViewModel(app) {
             say("Firmware sent; the feeder checks it and restarts")
         } catch (e: Exception) {
             set(OtaUi("failed", error = e.message ?: e.toString()))
+        } finally {
+            OtaService.stop()
         }
     }
 
