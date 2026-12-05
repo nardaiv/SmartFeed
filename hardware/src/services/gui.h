@@ -1,5 +1,5 @@
 #pragma once
-// TaskGUI: OLED screens + RGB status LED (course topic 6).
+// TaskGUI: OLED screens + status LEDs (red/green/blue) (course topic 6).
 #include <Arduino.h>
 
 namespace gui {

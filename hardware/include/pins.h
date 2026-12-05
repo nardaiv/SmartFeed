@@ -22,9 +22,9 @@ constexpr int VBAT_ADC = 10;                   // ADC1_CH9, 100k/100k divider
 
 constexpr int BUZZER = 11;
 
-constexpr int LED_R = 12;
-constexpr int LED_G = 13;
-constexpr int LED_B = 14;
+constexpr int LED_R = 12;                       // red LED   (GPIO -> 220 ohm -> long leg, short leg -> GND)
+constexpr int LED_G = 13;                       // green LED
+constexpr int LED_B = 14;                       // blue LED
 
 constexpr gpio_num_t PERIPH_EN = GPIO_NUM_15;  // P-MOSFET gate, LOW = peripherals powered
 

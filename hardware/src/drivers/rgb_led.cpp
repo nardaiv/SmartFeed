@@ -21,19 +21,27 @@ void set(uint8_t r, uint8_t g, uint8_t b) {
 
 void off() { set(0, 0, 0); }
 
+// Three separate single-colour LEDs (red, green, blue) on LED_R / LED_G / LED_B, each through a 220 ohm
+// resistor to GND. Colours can't be mixed, so the status is shown by WHICH LED is lit and HOW:
+//   Fault        red, solid
+//   Low food     red, short blink every 1.5 s
+//   Dispensing   blue, solid
+//   Setup mode   blue, 1 Hz blink (on/off 0.5 s)
+//   Ready        green, slow breathing
 void showStatus(const Status& s, bool lowFood) {
-  // Breathing brightness 10..100 % with a 3 s period.
-  float phase = (millis() % 3000) / 3000.0f;
-  float k = 0.1f + 0.9f * (0.5f - 0.5f * cosf(phase * 2 * PI));
+  uint32_t ms = millis();
   uint8_t r = 0, g = 0, b = 0;
 
-  if (s.feeder == FeederState::Fault)            { r = 255; }                  // red: fault
-  else if (s.feeder != FeederState::Idle)        { b = 255; k = 1.0f; }        // blue: dispensing
-  else if (s.mode == PowerMode::Setup)           { r = 160; b = 255; }         // purple: setup
-  else if (lowFood)                              { r = 255; g = 120; }         // amber: low food
-  else                                           { g = 255; k *= 0.3f; }       // dim green: ready
-
-  set(r * k, g * k, b * k);
+  if (s.feeder == FeederState::Fault)            { r = 255; }                                   // red solid
+  else if (s.feeder != FeederState::Idle)        { b = 255; }                                   // blue solid
+  else if (s.mode == PowerMode::Setup)           { b = (ms % 1000) < 500 ? 255 : 0; }           // blue blink
+  else if (lowFood)                              { r = (ms % 1500) < 250 ? 255 : 0; }           // red short blink
+  else {                                                                                        // green breathing
+    float phase = (ms % 3000) / 3000.0f;
+    float k = 0.1f + 0.9f * (0.5f - 0.5f * cosf(phase * 2 * PI));
+    g = (uint8_t)(255 * k * 0.3f);
+  }
+  set(r, g, b);
 }
 
 }  // namespace rgb
