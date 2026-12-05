@@ -53,7 +53,15 @@ function DeviceApp({ transport, onBack }: { transport: Transport; onBack?: () =>
     <div className="app">
       <header>
         {onBack && <button className="link" onClick={onBack}>‹ Devices</button>}
-        <h1>🐾 Pet Feeder</h1>
+        <h1>
+          <svg className="logo" viewBox="0 0 24 24" aria-hidden="true" fill="#30a83c">
+            <ellipse cx="12" cy="16" rx="6" ry="5" />
+            <circle cx="5" cy="10" r="2.4" /><circle cx="9.5" cy="5.5" r="2.4" />
+            <circle cx="14.5" cy="5.5" r="2.4" /><circle cx="19" cy="10" r="2.4" />
+          </svg>
+          SmartFeed
+        </h1>
+        <span className="pill">{transport.kind === "cloud" ? "CLOUD" : "LAN"}</span>
         <span className={`pill ${live.error ? "bad" : "ok"}`}>{live.error ? "offline" : live.status?.mode ?? "…"}</span>
       </header>
       {live.status && !live.status.time_synced && (

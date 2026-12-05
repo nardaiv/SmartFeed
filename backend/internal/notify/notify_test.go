@@ -91,7 +91,7 @@ func testFCM(t *testing.T) (*fcmSender, *atomic.Int32, *atomic.Int32) {
 
 func TestFCMSendAndTokenCache(t *testing.T) {
 	f, tokenCalls, sendCalls := testFCM(t)
-	m := Message{DeviceID: "pf-1", Title: "Pet feeder", Body: "Food is low", Priority: "high"}
+	m := Message{DeviceID: "pf-1", Title: "SmartFeed", Body: "Food is low", Priority: "high"}
 	for i := 0; i < 3; i++ {
 		if err := f.send(context.Background(), "reg-token", m); err != nil {
 			t.Fatal(err)
@@ -138,7 +138,7 @@ func TestWebPushSend(t *testing.T) {
 		}})
 		return string(b)
 	}
-	m := Message{Title: "Pet feeder", Body: "Fed 30 g"}
+	m := Message{Title: "SmartFeed", Body: "Fed 30 g"}
 	if err := w.send(context.Background(), sub("/ok"), m); err != nil || got.Load() != 1 {
 		t.Fatalf("send: %v (delivered %d)", err, got.Load())
 	}

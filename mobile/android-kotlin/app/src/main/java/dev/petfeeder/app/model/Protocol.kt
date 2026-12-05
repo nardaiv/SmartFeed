@@ -30,6 +30,8 @@ data class Info(
     val cloud: CloudInfo = CloudInfo(),
     @SerialName("ota_repo") val otaRepo: String = "",
     @SerialName("pin_set") val pinSet: Boolean = false,
+    /** Home network the feeder is connected to; empty when not connected. */
+    @SerialName("wifi_ssid") val wifiSsid: String = "",
 )
 
 @Serializable
@@ -82,8 +84,27 @@ data class Config(
     val name: String = "",
     val tz: String = "WIB-7",
     val schedule: List<ScheduleSlot> = emptyList(),
+    val feed: FeedConfig = FeedConfig(),
     val hopper: HopperConfig = HopperConfig(),
+    val power: PowerConfig = PowerConfig(),
     val ota: OtaConfig = OtaConfig(),
+)
+
+/** Feeding behaviour (firmware storage::Config, docs/protocol.md config). */
+@Serializable
+data class FeedConfig(
+    @SerialName("default_g") val defaultG: Double = 20.0,
+    val chime: Boolean = true,
+    @SerialName("grace_min") val graceMin: Int = 30,
+    @SerialName("max_open_ms") val maxOpenMs: Int = 8000,
+    @SerialName("overshoot_g") val overshootG: Double = 2.0,
+)
+
+@Serializable
+data class PowerConfig(
+    @SerialName("eco_sample_min") val ecoSampleMin: Int = 15,
+    @SerialName("oled_timeout_s") val oledTimeoutS: Int = 60,
+    @SerialName("ble_in_normal") val bleInNormal: Boolean = true,
 )
 
 @Serializable
@@ -108,6 +129,7 @@ data class LogRecord(
 @Serializable
 data class Frame(val t: String, val d: JsonElement? = null)
 
+/** One network from a feeder-side Wi-Fi scan (GET /api/wifi/scan or the `wifi_scan` command). */
 @Serializable
 data class WifiNetwork(val ssid: String, val rssi: Int = 0, val secure: Boolean = true)
 

@@ -9,30 +9,32 @@ import (
 )
 
 type Config struct {
-	PublicURL     string // e.g. https://feeder.example.com (used for cookies and links)
-	ListenAddr    string // e.g. :8080 (Caddy terminates TLS in front)
-	DataDir       string // SQLite database lives here
-	SignupEnabled bool   // self-hosters can close sign-ups after creating their account
-	RetentionDays int    // raw telemetry retention
-	NtfyURL       string // default ntfy server for push targets of kind "ntfy"
-	FCMCredFile   string // optional Firebase service-account JSON (Android push)
-	VAPIDPublic   string // optional Web Push keys for the cloud website (`server -gen-vapid`)
-	VAPIDPrivate  string
-	VAPIDSubject  string // contact for push services, e.g. mailto:admin@example.com (default: PUBLIC_URL)
+	PublicURL      string // e.g. https://feeder.example.com (used for cookies and links)
+	ListenAddr     string // e.g. :8080 (Caddy terminates TLS in front)
+	DataDir        string // SQLite database lives here
+	SignupEnabled  bool   // self-hosters can close sign-ups after creating their account
+	RetentionDays  int    // raw telemetry retention
+	NtfyURL        string // default ntfy server for push targets of kind "ntfy"
+	FCMCredFile    string // optional Firebase service-account JSON (Android push)
+	VAPIDPublic    string // optional Web Push keys for the cloud website (`server -gen-vapid`)
+	VAPIDPrivate   string
+	GoogleClientID string // optional: the Google *Web* OAuth client ID that enables "Sign in with Google"
+	VAPIDSubject   string // contact for push services, e.g. mailto:admin@example.com (default: PUBLIC_URL)
 }
 
 func Load() Config {
 	return Config{
-		PublicURL:     env("PUBLIC_URL", "http://localhost:8080"),
-		ListenAddr:    env("LISTEN_ADDR", ":8080"),
-		DataDir:       env("DATA_DIR", "./data"),
-		SignupEnabled: envBool("SIGNUP_ENABLED", true),
-		RetentionDays: envInt("RETENTION_DAYS", 90),
-		NtfyURL:       env("NTFY_URL", "https://ntfy.sh"),
-		FCMCredFile:   env("FCM_CREDENTIALS_FILE", ""),
-		VAPIDPublic:   env("VAPID_PUBLIC_KEY", ""),
-		VAPIDPrivate:  env("VAPID_PRIVATE_KEY", ""),
-		VAPIDSubject:  env("VAPID_SUBJECT", ""),
+		PublicURL:      env("PUBLIC_URL", "http://localhost:8080"),
+		ListenAddr:     env("LISTEN_ADDR", ":8080"),
+		DataDir:        env("DATA_DIR", "./data"),
+		SignupEnabled:  envBool("SIGNUP_ENABLED", true),
+		RetentionDays:  envInt("RETENTION_DAYS", 90),
+		NtfyURL:        env("NTFY_URL", "https://ntfy.sh"),
+		FCMCredFile:    env("FCM_CREDENTIALS_FILE", ""),
+		VAPIDPublic:    env("VAPID_PUBLIC_KEY", ""),
+		VAPIDPrivate:   env("VAPID_PRIVATE_KEY", ""),
+		VAPIDSubject:   env("VAPID_SUBJECT", ""),
+		GoogleClientID: env("GOOGLE_CLIENT_ID", ""),
 	}
 }
 

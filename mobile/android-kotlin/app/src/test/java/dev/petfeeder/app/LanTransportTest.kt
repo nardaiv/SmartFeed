@@ -77,4 +77,23 @@ class LanTransportTest {
         assertEquals("feed_fault", (e as Live.Event).event.type)
         assertEquals(null, LanTransport.parseFrame("""{"t":"hb","d":{"ts":7}}"""))
     }
+
+    @Test fun wifiScanPollsWhileScanningThenSortsAndDedupes() = runTest {
+        respond(code = 202, body = """{"scanning":true}""")
+        respond(body = """[{"ssid":"Far","rssi":-80,"secure":true},{"ssid":"","rssi":-40,"secure":false},
+            {"ssid":"Home","rssi":-50,"secure":true},{"ssid":"Far","rssi":-85,"secure":true}]""")
+        val nets = lan.scanWifi()
+        assertEquals(listOf("Home", "Far"), nets.map { it.ssid })   // hidden dropped, strongest first, one "Far"
+        assertEquals(-80, nets[1].rssi)
+        assertEquals("/api/wifi/scan", server.takeRequest().url.encodedPath)
+    }
+
+    @Test fun setPinLogsInAgainWithTheNewPin() = runTest {
+        respond(body = """{"ok":true,"pin_set":true}""")
+        respond(body = """{"ok":true,"token":"t-new"}""")
+        lan.setPin("2468")
+        assertEquals("/api/auth/pin", server.takeRequest().url.encodedPath)
+        assertEquals("/api/auth", server.takeRequest().url.encodedPath)
+        assertEquals("t-new", lan.token)
+    }
 }

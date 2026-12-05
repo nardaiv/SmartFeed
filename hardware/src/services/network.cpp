@@ -48,7 +48,7 @@ const char* apPass() { return s_apPass; }
 static void makeApCredentials() {
   uint8_t mac[6];
   WiFi.macAddress(mac);
-  snprintf(s_apSsid, sizeof s_apSsid, "PetFeeder-%02X%02X", mac[4], mac[5]);
+  snprintf(s_apSsid, sizeof s_apSsid, "SmartFeed-%02X%02X", mac[4], mac[5]);
   Preferences p;
   p.begin("wifi", false);
   String pass = p.getString("ap_pass", "");
@@ -80,7 +80,7 @@ static void onWifiEvent(WiFiEvent_t event, WiFiEventInfo_t) {
       timekeeper::startNtp();
       MDNS.begin(cfg::MDNS_NAME);
       MDNS.addService("http", "tcp", 80);
-      MDNS.addService("petfeeder", "tcp", 80);  // the app discovers _petfeeder._tcp
+      MDNS.addService("smartfeed", "tcp", 80);  // the app discovers _smartfeed._tcp
       cloud::begin();
       break;
     }

@@ -35,6 +35,32 @@ class CloudTest {
         assertEquals("Bearer sess-1", server.takeRequest().headers["Authorization"])
     }
 
+    @Test fun googleLoginPostsTheIdTokenAndKeepsTheSession() = runTest {
+        val c = CloudClient(http, server.url("/").toString())
+        respond("""{"googleClientId":"web-id.apps.googleusercontent.com","signupEnabled":false,"somethingNew":1}""")
+        val cfg = c.publicConfig()
+        assertEquals("web-id.apps.googleusercontent.com", cfg.googleClientId)
+        assertEquals(false, cfg.signupEnabled)
+        assertEquals("/api/v1/config", server.takeRequest().url.encodedPath)
+
+        respond("""{"ok":true,"token":"sess-g"}""")
+        assertEquals("sess-g", c.googleLogin("eyJ.fake.token"))
+        val req = server.takeRequest()
+        assertEquals("/api/v1/auth/google", req.url.encodedPath)
+        assertEquals("""{"id_token":"eyJ.fake.token"}""", req.body!!.utf8())
+
+        respond("[]")
+        c.devices()
+        assertEquals("Bearer sess-g", server.takeRequest().headers["Authorization"])
+    }
+
+    @Test fun publicConfigDefaultsWhenTheServerHasNoGoogle() = runTest {
+        respond("""{"googleClientId":""}""")
+        val cfg = CloudClient(http, server.url("/").toString()).publicConfig()
+        assertEquals("", cfg.googleClientId)
+        assertEquals(true, cfg.signupEnabled)
+    }
+
     @Test fun transportUsesDeviceScopedEndpoints() = runTest {
         val t = CloudTransport(CloudClient(http, server.url("/").toString(), "tok"), "pf-1")
         respond("""{"ts":1,"bowl_g":10.5,"hopper_pct":40,"online":false}""")

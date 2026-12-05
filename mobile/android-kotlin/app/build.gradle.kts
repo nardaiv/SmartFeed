@@ -11,6 +11,11 @@ if (file("google-services.json").exists()) {
     apply(plugin = "com.google.gms.google-services")
 }
 
+// Google sign-in (plan.md §16 N2): the *Web* OAuth client ID of your Google Cloud project. It is public, not a
+// secret, but it is yours, so it is not committed. Set it with `-PgoogleWebClientId=...`, in
+// ~/.gradle/gradle.properties, or as the GOOGLE_WEB_CLIENT_ID environment variable. Empty = the button is hidden.
+val googleWebClientId: String = (findProperty("googleWebClientId") as String?) ?: System.getenv("GOOGLE_WEB_CLIENT_ID") ?: ""
+
 android {
     namespace = "dev.petfeeder.app"
     // Android 17 QPR2 (API 37.2): current AndroidX (Compose 1.13) needs >= 37.1.
@@ -27,6 +32,7 @@ android {
         // GitHub repo that publishes firmware releases (plan.md §6.7). Replace once the repo exists.
         buildConfigField("String", "OTA_REPO", "\"OWNER/REPO\"")
         // Default cloud instance (same placeholder as the firmware's DEFAULT_CLOUD_URL); users can type any self-hosted URL.
+        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientId\"")
         buildConfigField("String", "DEFAULT_CLOUD_URL", "\"https://cloud.petfeeder.example\"")
     }
 
@@ -70,6 +76,9 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
+    implementation(libs.androidx.credentials)
+    implementation(libs.androidx.credentials.play)
+    implementation(libs.googleid)
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.messaging)
 

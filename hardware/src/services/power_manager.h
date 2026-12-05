@@ -13,6 +13,7 @@ PowerMode decideBootMode(bool crashLoop, bool hasWifiCredentials);
 void begin(PowerMode mode);
 void startTask();
 
+bool updateOnProbation();           // new firmware not yet marked healthy: refuse ECO (R8)
 void requestToggle();               // button: NORMAL <-> ECO
 void requestMode(PowerMode m);      // API/BLE/button
 void requestReboot();

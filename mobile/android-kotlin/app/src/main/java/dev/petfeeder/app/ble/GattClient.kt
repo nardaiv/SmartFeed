@@ -28,22 +28,36 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import java.io.IOException
+import android.util.Log
+import kotlinx.coroutines.delay
 import java.util.UUID
 
-class GattException(msg: String) : IOException(msg)
+class GattException(msg: String, val status: Int = 0) : IOException(msg)
 
 /** All calls need BLUETOOTH_CONNECT (Android 12+); the UI asks for it before creating a client. */
 @SuppressLint("MissingPermission")
-class GattClient(private val context: Context, private val device: BluetoothDevice) {
+class GattClient(private val context: Context, val device: BluetoothDevice) {
     data class Notification(val uuid: UUID, val value: ByteArray)
 
     private var gatt: BluetoothGatt? = null
     private val opLock = Mutex()
     private var pending: CompletableDeferred<Any?>? = null
     private val _connected = MutableStateFlow(false)
+    // tryEmit never suspends: when the buffer is full a notification is lost, so the buffer is large and
+    // every loss is counted and logged (plan.md §15 R9).
     private val _notifications = MutableSharedFlow<Notification>(
-        extraBufferCapacity = 256, onBufferOverflow = BufferOverflow.SUSPEND,
+        extraBufferCapacity = 1024, onBufferOverflow = BufferOverflow.SUSPEND,
     )
+    private val _dropped = java.util.concurrent.atomic.AtomicInteger()
+    /** Notifications lost because nobody collected them fast enough. */
+    val droppedNotifications: Int get() = _dropped.get()
+
+    private fun emit(n: Notification) {
+        if (!_notifications.tryEmit(n)) {
+            val total = _dropped.incrementAndGet()
+            if (total == 1 || total % 100 == 0) Log.w(TAG, "BLE notification buffer full: $total dropped so far")
+        }
+    }
 
     val connected: StateFlow<Boolean> = _connected.asStateFlow()
     val notifications: SharedFlow<Notification> = _notifications.asSharedFlow()
@@ -51,13 +65,13 @@ class GattClient(private val context: Context, private val device: BluetoothDevi
         private set
 
     private fun complete(value: Any?) { pending?.complete(value) }
-    private fun fail(msg: String) { pending?.completeExceptionally(GattException(msg)) }
+    private fun fail(msg: String, status: Int = 0) { pending?.completeExceptionally(GattException(msg, status)) }
 
     private val callback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
             val up = newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS
             _connected.value = up
-            if (up) complete(Unit) else fail("disconnected (status $status)")
+            if (up) complete(Unit) else fail(disconnectMessage(status), status)
         }
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) =
             if (status == BluetoothGatt.GATT_SUCCESS) complete(Unit) else fail("discovery failed ($status)")
@@ -77,12 +91,12 @@ class GattClient(private val context: Context, private val device: BluetoothDevi
             if (status == BluetoothGatt.GATT_SUCCESS) complete(c.value) else fail("read ${c.uuid} failed ($status)")
         }
         override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray) {
-            _notifications.tryEmit(Notification(c.uuid, value))
+            emit(Notification(c.uuid, value))
         }
         @Deprecated("API < 33")
         override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic) {
             @Suppress("DEPRECATION")
-            _notifications.tryEmit(Notification(c.uuid, c.value.copyOf()))
+            emit(Notification(c.uuid, c.value.copyOf()))
         }
     }
 
@@ -98,13 +112,27 @@ class GattClient(private val context: Context, private val device: BluetoothDevi
         }
     }
 
-    /** Connects, bonds (passkey shown on the feeder's OLED), requests a large MTU and discovers services. */
+    /**
+     * Connects, bonds (passkey shown on the feeder's OLED), requests a large MTU and discovers services.
+     * Android's catch-all GATT error 133 is usually transient, so the link is retried up to 3 times (R7).
+     */
     suspend fun connect() {
-        op<Unit>(15_000) {
-            // Deprecated in API 37 in favour of a builder; this form still works on every Android 8+ phone.
-            @Suppress("DEPRECATION")
-            gatt = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
-            gatt != null
+        var attempt = 0
+        while (true) {
+            try {
+                op<Unit>(15_000) {
+                    // Deprecated in API 37 in favour of a builder; this form still works on every Android 8+ phone.
+                    @Suppress("DEPRECATION")
+                    gatt = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
+                    gatt != null
+                }
+                break
+            } catch (e: GattException) {
+                gatt?.close()
+                gatt = null
+                if (e.status != GATT_ERROR_133 || ++attempt > 3) throw e
+                delay(500)
+            }
         }
         val g = gatt!!
         if (device.bondState != BluetoothDevice.BOND_BONDED) awaitBond()
@@ -136,7 +164,7 @@ class GattClient(private val context: Context, private val device: BluetoothDevi
             if (!device.createBond() && device.bondState != BluetoothDevice.BOND_BONDING) {
                 throw GattException("could not start pairing")
             }
-            if (!withTimeout(90_000) { done.await() }) throw GattException("pairing was cancelled or the passkey was wrong")
+            if (!withTimeout(90_000) { done.await() }) throw GattException(BOND_HELP)
         } finally {
             context.unregisterReceiver(receiver)
         }
@@ -180,6 +208,21 @@ class GattClient(private val context: Context, private val device: BluetoothDevi
     /** Writes a JSON message, chunked to the negotiated MTU. */
     suspend fun writeMessage(service: UUID, uuid: UUID, json: String) {
         for (chunk in BleFraming.split(json.toByteArray(), mtu)) write(service, uuid, chunk)
+    }
+
+    companion object {
+        private const val TAG = "GattClient"
+        const val GATT_ERROR_133 = 133
+        /** The feeder only lets a new phone pair in setup mode or right after a button press (plan.md §15 R1). */
+        const val BOND_HELP = "Pairing failed. Press the feeder's button once, then try again and type the code shown on its screen. " +
+            "If it still fails, remove SmartFeed in Android Bluetooth settings first."
+
+        /** 5/137 = insufficient authentication, 19 = remote closed (also what the feeder does to an unknown phone). */
+        fun disconnectMessage(status: Int): String = when (status) {
+            5, 137 -> "The feeder no longer knows this phone. Remove SmartFeed in Android Bluetooth settings, then connect again."
+            19 -> "The feeder closed the connection. If this phone is new to it, press the feeder's button once and try again."
+            else -> "disconnected (status $status)"
+        }
     }
 
     fun close() {

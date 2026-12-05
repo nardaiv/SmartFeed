@@ -1,5 +1,5 @@
 // Transport abstraction (docs/architecture.md §3): the UI talks to a Transport, never to fetch() directly.
-//   LocalTransport: the device build, same-origin HTTP + /ws on the ESP32 (petfeeder.local or 192.168.4.1)
+//   LocalTransport: the device build, same-origin HTTP + /ws on the ESP32 (smartfeed.local or 192.168.4.1)
 //   CloudTransport: the cloud build, the Go server's /api/v1 for one selected device
 import type { Ack, Command, Config, FeederEvent, Frame, Info, LogRecord, Status } from "./types";
 import { decodeRecords } from "./logs";

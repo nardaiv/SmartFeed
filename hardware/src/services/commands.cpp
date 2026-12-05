@@ -1,10 +1,15 @@
 #include "commands.h"
 
+#include <algorithm>
+#include <vector>
+
 #include "core/json_codec.h"
 
 #include "drivers/buzzer.h"
 #include "drivers/scale.h"
 #include "services/cloud_link.h"
+#include "services/local_auth.h"
+#include "services/network.h"
 #include "services/ota.h"
 #include "services/power_manager.h"
 #include "services/storage.h"
@@ -41,11 +46,38 @@ void execute(JsonVariantConst cmd, FeedSource src, bool local, JsonObject ack) {
     ack["factor"] = c.scaleFactor;
   } else if (!strcmp(name, "set_time")) {
     uint32_t epoch = args["epoch"] | 0u;
-    if (epoch < 1700000000) return fail(ack, "bad epoch");
-    timekeeper::setFromClient(epoch, app::toString(src));
+    if (!timekeeper::setFromClient(epoch, app::toString(src))) return fail(ack, "bad epoch");
+  } else if (!strcmp(name, "wifi_scan")) {
+    // Same async scan as GET /api/wifi/scan, for the app over Bluetooth: {scanning:true} until the results
+    // are in (poll again), then {networks:[{ssid,rssi,secure}]}, strongest first, at most 15 (fits a BLE ack).
+    if (src == FeedSource::Cloud) return fail(ack, "Wi-Fi can only be changed locally");
+    String nets = network::scanJson();
+    if (nets.isEmpty()) {
+      ack["scanning"] = true;
+    } else {
+      JsonDocument doc;
+      deserializeJson(doc, nets);
+      JsonArray in = doc.as<JsonArray>();
+      std::vector<JsonObject> v;
+      for (JsonObject o : in) v.push_back(o);
+      std::sort(v.begin(), v.end(), [](JsonObject a, JsonObject b) { return (a["rssi"] | -127) > (b["rssi"] | -127); });
+      JsonArray out = ack["networks"].to<JsonArray>();
+      for (size_t i = 0; i < v.size() && i < 15; i++) {
+        if (!strlen(v[i]["ssid"] | "")) continue;  // hidden networks
+        out.add(v[i]);
+      }
+    }
+  } else if (!strcmp(name, "set_pin")) {
+    // LAN PIN from the app's Bluetooth setup (plan.md §15 R6). Only over BLE, whose writes already need
+    // a passkey-paired link (R1); the LAN has POST /api/auth/pin and the cloud may not change it.
+    if (src != FeedSource::Ble) return fail(ack, "set the PIN over Bluetooth or the local web page");
+    if (!localauth::setPin(args["pin"] | "")) return fail(ack, "PIN must be 4-8 digits");
   } else if (!strcmp(name, "set_mode")) {
     const char* m = args["mode"] | "";
-    if (!strcmp(m, "eco")) power::requestMode(PowerMode::Eco);
+    if (!strcmp(m, "eco")) {
+      if (power::updateOnProbation()) return fail(ack, "just updated, try again in a minute");
+      power::requestMode(PowerMode::Eco);
+    }
     else if (!strcmp(m, "normal")) return fail(ack, "already normal");  // ECO -> NORMAL is button-only
     else return fail(ack, "unknown mode");
   } else if (!strcmp(name, "ota_check")) {

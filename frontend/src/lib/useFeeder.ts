@@ -29,7 +29,7 @@ export function useFeeder(t: Transport) {
         setEvents((prev) => [f.d, ...prev].slice(0, 50));
         const msg = NOTIFY[f.d.type]?.(f.d);
         if (msg && "Notification" in window && Notification.permission === "granted") {
-          new Notification("Pet feeder", { body: msg });
+          new Notification("SmartFeed", { body: msg });
         }
       }
       if (f.t === "ota") setOta(f.d);

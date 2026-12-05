@@ -72,7 +72,7 @@ func (n *Notifier) VAPIDPublicKey() string {
 
 // ForEvent maps a device event to a notification (nil = don't notify).
 func ForEvent(deviceID, typ string, data map[string]any) *Message {
-	m := &Message{DeviceID: deviceID, Title: "Pet feeder", Priority: "default"}
+	m := &Message{DeviceID: deviceID, Title: "SmartFeed", Priority: "default"}
 	switch typ {
 	case "low_food":
 		m.Body = fmt.Sprintf("Food is running low (%v%%)", data["hopper_pct"])

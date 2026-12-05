@@ -21,7 +21,7 @@ struct ScheduleSlot {
 };
 
 struct Config {
-  char name[32] = "Pet feeder";
+  char name[32] = "SmartFeed";
   char tz[32] = "WIB-7";
   ScheduleSlot schedule[MAX_SLOTS] = {{1, 7, 0, 30, true}, {2, 18, 0, 30, true}};
   uint8_t scheduleCount = 2;

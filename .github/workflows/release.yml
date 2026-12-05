@@ -47,18 +47,32 @@ jobs:
           pio run -d hardware -e esp32s3
 
       - name: Assemble assets + manifest
+        env:
+          FW_SIGNING_KEY: ${{ secrets.FW_SIGNING_KEY }}
         run: |
           mkdir -p dist
           cp hardware/.pio/build/esp32s3/firmware.bin dist/firmware.bin
           cp frontend/dist-device/www.html.gz dist/www.html.gz
+          # Sign both files (plan.md §15 R5): feeders refuse unsigned or wrongly signed updates.
+          if [ -z "$FW_SIGNING_KEY" ]; then echo "::error::secret FW_SIGNING_KEY is not set (scripts/gen-signing-key.sh)"; exit 1; fi
+          if grep -q 'OTA_PUBKEY_PEM = "";' hardware/include/ota_pubkey.h; then echo "::error::hardware/include/ota_pubkey.h has no public key"; exit 1; fi
+          printf '%s\n' "$FW_SIGNING_KEY" > "$RUNNER_TEMP/key.pem"
+          for f in firmware.bin www.html.gz; do
+            FW_SIGNING_KEY_FILE="$RUNNER_TEMP/key.pem" bash scripts/sign-firmware.sh "dist/$f"
+          done
+          rm -f "$RUNNER_TEMP/key.pem"
+          # The firmware's compiled-in key must match the secret, or every feeder would reject this release.
+          sed -n 's/^ *"\(.*\)\\n"$/\1/p' hardware/include/ota_pubkey.h > "$RUNNER_TEMP/pub.pem"
+          openssl dgst -sha256 -verify "$RUNNER_TEMP/pub.pem" -signature <(base64 -d dist/firmware.bin.sig) dist/firmware.bin
           BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}"
           jq -n \
             --arg v "$VERSION" --arg base "$BASE" \
             --arg fsha "$(sha256sum dist/firmware.bin | cut -d' ' -f1)" --argjson fsize "$(stat -c%s dist/firmware.bin)" \
             --arg wsha "$(sha256sum dist/www.html.gz | cut -d' ' -f1)" --argjson wsize "$(stat -c%s dist/www.html.gz)" \
+            --arg fsig "$(tr -d '\n' < dist/firmware.bin.sig)" --arg wsig "$(tr -d '\n' < dist/www.html.gz.sig)" \
             '{version:$v, min_from:"1.0.0", board:"esp32s3-n16r8",
-              firmware:{url:($base+"/firmware.bin"), size:$fsize, sha256:$fsha},
-              www:{url:($base+"/www.html.gz"), size:$wsize, sha256:$wsha},
+              firmware:{url:($base+"/firmware.bin"), size:$fsize, sha256:$fsha, sig:$fsig},
+              www:{url:($base+"/www.html.gz"), size:$wsize, sha256:$wsha, sig:$wsig},
               notes:""}' > dist/manifest.json
           cat dist/manifest.json
 
@@ -67,7 +81,9 @@ jobs:
         with:
           files: |
             dist/firmware.bin
+            dist/firmware.bin.sig
             dist/www.html.gz
+            dist/www.html.gz.sig
             dist/manifest.json
           generate_release_notes: true
 
@@ -82,6 +98,8 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Image name (GHCR needs a lowercase owner)
+        run: echo "OWNER_LC=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
       - uses: docker/build-push-action@v6
         with:
           context: .
@@ -89,5 +107,5 @@ jobs:
           platforms: linux/amd64,linux/arm64   # arm64 = Raspberry Pi / Oracle free tier
           push: true
           tags: |
-            ghcr.io/${{ github.repository_owner }}/petfeeder-server:${{ github.ref_name }}
-            ghcr.io/${{ github.repository_owner }}/petfeeder-server:latest
+            ghcr.io/${{ env.OWNER_LC }}/petfeeder-server:${{ github.ref_name }}
+            ghcr.io/${{ env.OWNER_LC }}/petfeeder-server:latest

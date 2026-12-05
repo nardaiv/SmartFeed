@@ -3,7 +3,6 @@
 #include <AsyncJson.h>
 #include <ESPAsyncWebServer.h>
 #include <LittleFS.h>
-#include <Update.h>
 #include <WiFi.h>
 #include <time.h>
 
@@ -24,6 +23,7 @@ static AsyncWebServer s_server(80);
 static AsyncWebSocket s_ws("/ws");
 static PowerMode s_mode = PowerMode::Normal;
 static uint32_t s_lastBroadcast = 0;
+static bool s_uploadOk = false;  // manual upload: the current one is streaming fine (AsyncTCP task only)
 
 static void sendJson(AsyncWebServerRequest* req, int code, const JsonDocument& doc) {
   String out;
@@ -289,16 +289,23 @@ static void routes() {
     sendJson(req, 200, d);
   });
 
-  // Manual firmware upload (works with no internet): multipart field "firmware".
+  // Manual firmware upload (works with no internet): multipart fields "firmware" (the .bin) and "sig"
+  // (contents of firmware.bin.sig from the release, or from scripts/sign-firmware.sh). Same streaming
+  // install and signature check as Wi-Fi and BLE OTA (plan.md §15 R5).
   s_server.on(
       "/api/ota/upload", HTTP_POST,
       [](AsyncWebServerRequest* req) {
         if (!authorized(req)) return sendError(req, 401, "unauthorized");
-        bool ok = !Update.hasError();
+        if (!s_uploadOk || !ota::active()) {
+          ota::writeAbort();
+          return sendError(req, 500, s_uploadOk ? "no file received" : "busy or flash write failed");
+        }
+        const AsyncWebParameter* sig = req->getParam("sig", true);
+        bool ok = ota::writeEnd(sig ? sig->value().c_str() : "");
         JsonDocument d;
         d["ok"] = ok;
-        if (!ok) d["error"] = Update.errorString();
-        sendJson(req, ok ? 200 : 500, d);
+        if (!ok) d["error"] = "signature or checksum rejected";
+        sendJson(req, ok ? 200 : 400, d);
         if (ok) {
           JsonDocument cmd;
           cmd["cmd"] = "reboot";
@@ -308,9 +315,14 @@ static void routes() {
       },
       [](AsyncWebServerRequest* req, const String& filename, size_t index, uint8_t* data, size_t len, bool final) {
         if (!authorized(req)) return;
-        if (index == 0) Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH);
-        if (Update.write(data, len) != len) Update.printError(Serial);
-        if (final) Update.end(true);
+        if (index == 0) {
+          // Never cut into a BLE or Wi-Fi OTA that is already running.
+          s_uploadOk = !ota::active() && !ota::busy() && ota::writeBegin(0, "");
+        }
+        if (s_uploadOk && len && !ota::write(data, len)) {
+          ota::writeAbort();
+          s_uploadOk = false;
+        }
       });
 
   jsonCommand("/api/cloud", "cloud_claim");  // {url, code}: pairing runs in the background

@@ -45,7 +45,7 @@ fun ConnectScreen(vm: FeederViewModel, ui: UiState, modifier: Modifier) {
     val ctx = LocalContext.current
     var scanning by remember { mutableStateOf(false) }
     val found = remember { mutableStateMapOf<String, Found>() }
-    var manual by remember { mutableStateOf("http://petfeeder.local") }
+    var manual by remember { mutableStateOf("http://smartfeed.local") }
     var cloud by remember { mutableStateOf(false) }
     if (cloud) CloudDialog(vm, ui) { cloud = false }
 

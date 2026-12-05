@@ -11,6 +11,10 @@ import dev.petfeeder.app.model.Info
 import dev.petfeeder.app.model.LogRecord
 import dev.petfeeder.app.model.ProvisionState
 import dev.petfeeder.app.model.Status
+import dev.petfeeder.app.model.ProtocolJson
+import dev.petfeeder.app.model.WifiNetwork
+import kotlinx.coroutines.delay
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.json.JsonObject
 import java.io.IOException
@@ -41,6 +45,18 @@ interface Transport {
     suspend fun events(): List<FeederEvent>
     /** Sets the feeder clock from the phone (accepted while time_synced=false, or with the PIN). */
     suspend fun syncTime(epoch: Long = System.currentTimeMillis() / 1000)
+    /**
+     * Networks the FEEDER can see (it may be in another room than the phone), strongest first.
+     * Default: the `wifi_scan` command, polled while the feeder scans (~2–4 s).
+     */
+    suspend fun scanWifi(): List<WifiNetwork> {
+        repeat(20) {
+            val ack = command("wifi_scan")
+            ack["networks"]?.let { return ProtocolJson.decodeFromJsonElement(ListSerializer(WifiNetwork.serializer()), it) }
+            delay(700)
+        }
+        throw IOException("the feeder's Wi-Fi scan timed out")
+    }
     /** Tests then saves Wi-Fi credentials; emits connecting → ok/fail. */
     fun provisionWifi(ssid: String, pass: String): Flow<ProvisionState>
     fun live(): Flow<Live>

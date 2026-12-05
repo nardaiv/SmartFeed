@@ -11,6 +11,12 @@ class LogCodecTest {
     private val a = LogRecord(1795050060, 30.0, 102, 4100, "feed")
     private val b = LogRecord(1795050600, 24.0, 102, 4100, "sample", unsynced = true, eco = true)
 
+    /** Same bytes as hardware/test/test_core (firmware side), so the two encoders can't drift apart. */
+    @Test fun encodesTheSameBytesAsTheFirmware() = assertEquals(
+        listOf(0x4C, 0x4A, 0xFE, 0x6A, 0x30, 0x75, 0x00, 0x00, 0x66, 0x00, 0x04, 0x10, 0x01, 0x00, 0x94, 0x84),
+        LogCodec.encode(a).map { it.toInt() and 0xFF },
+    )
+
     @Test fun crcMatchesCcittFalse() = assertEquals(0x29B1, LogCodec.crc16("123456789".toByteArray()))
 
     @Test fun roundTripsAndSkipsTornRecords() {

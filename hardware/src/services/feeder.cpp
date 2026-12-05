@@ -240,11 +240,11 @@ static void resolveRecovery() {
   // The interrupted slot counts as fed today, otherwise checkSchedule() would start the full meal again.
   if (timekeeper::valid()) markSlotFed(s_recovery.slot, time(nullptr));
   float dispensed = bowl() - s_recovery.startG;
-  if (dispensed >= s_recovery.target * 0.5f) {
+  float topUp = core::topUpGrams(s_recovery.target, dispensed);
+  if (topUp <= 0) {
     log_i("interrupted feed had dispensed %.1f g of %.1f g: no top-up", dispensed, s_recovery.target);
     return;
   }
-  float topUp = s_recovery.target - (dispensed > 0 ? dispensed : 0);
   log_w("interrupted feed: topping up %.1f g", topUp);
   app::requestFeed(topUp, FeedSource::Schedule, s_recovery.slot);
 }

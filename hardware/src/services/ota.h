@@ -16,7 +16,9 @@ void lastCheck(JsonObject o);       // {current, latest, available, notes, check
 enum class Target { Firmware, Www };
 bool writeBegin(size_t size, const char* sha256Hex, Target target = Target::Firmware, const char* version = nullptr);
 bool write(const uint8_t* data, size_t len);
-bool writeEnd();                    // verifies SHA-256; firmware: sets boot partition, www: swaps the file
+// Verifies SHA-256 and the ECDSA signature (base64 DER, plan.md §15 R5), then firmware: sets the boot
+// partition, www: swaps the file. Without a valid signature nothing changes.
+bool writeEnd(const char* sigB64);
 Target target();                    // of the open (or last) install
 void writeAbort();
 bool active();                      // a streaming install is open (BLE OTA can resume it)

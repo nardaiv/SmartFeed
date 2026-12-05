@@ -9,5 +9,6 @@ namespace ble {
 void begin(PowerMode mode, const char* name);
 void loop();          // status notify at 1 Hz while connected
 void stop();
+void openPairing();   // short button press: a new phone may pair for 2 minutes (R1)
 
 }  // namespace ble

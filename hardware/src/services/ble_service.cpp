@@ -37,6 +37,21 @@ static NimBLECharacteristic* s_otaCtrl = nullptr;
 static bool s_started = false;
 static uint32_t s_lastNotify = 0;
 static volatile uint16_t s_mtu = 23;  // updated in onMTUChange; payload per notify = MTU - 3
+static PowerMode s_mode = PowerMode::Normal;
+static volatile uint32_t s_pairUntil = 0;  // millis(); a new phone may pair until then (plan.md §15 R1)
+static constexpr uint32_t PAIR_WINDOW_MS = 2 * 60 * 1000;
+
+static bool pairingOpen() {
+  return s_mode == PowerMode::Setup || (s_pairUntil && static_cast<int32_t>(s_pairUntil - millis()) > 0);
+}
+
+void openPairing() {
+  if (!s_started || s_mode == PowerMode::Setup) return;
+  bool wasOpen = pairingOpen();
+  s_pairUntil = millis() + PAIR_WINDOW_MS;
+  if (s_pairUntil == 0) s_pairUntil = 1;
+  if (!wasOpen) gui::message("Pairing open", "for 2 minutes", 2000);  // not on every screen-cycle press
+}
 
 // Chunked notify: [flags][payload...], flags bit0 = more chunks follow (protocol.md §4).
 // notify() fails when the controller's buffers are full, so retry briefly instead of dropping.
@@ -62,36 +77,21 @@ static void notifyChunked(NimBLECharacteristic* c, const String& json) {
   } while (off < json.length());
 }
 
-// Reassembles chunked writes. A write starting with '{' is a complete JSON (small payloads, simple
-// tools like nRF Connect); otherwise byte 0 is the flags byte. Returns true when a message is complete.
+// Chunked writes are reassembled by core::Reassembler (lib/feeder_core, unit-tested natively).
 struct Reassembler {
-  String buf;
-  bool discarding = false;  // dropping an oversized message until its last chunk
-  bool feed(const NimBLEAttValue& v, String& out) {
-    if (v.length() == 0) return false;
-    if (v.data()[0] == '{' && buf.isEmpty() && !discarding) {
-      out = String(reinterpret_cast<const char*>(v.data()), v.length());
-      return true;
-    }
-    bool more = v.data()[0] & 1;
-    if (!discarding) buf.concat(reinterpret_cast<const char*>(v.data() + 1), v.length() - 1);
-    if (buf.length() > 4096) {  // refuse runaway messages
-      buf = "";
-      discarding = true;
-    }
-    if (more) return false;
-    if (discarding) {
-      discarding = false;
-      return false;
-    }
-    out = buf;
-    buf = "";
-    return true;
-  }
+  core::Reassembler r;
+  bool feed(const NimBLEAttValue& v, std::string& out) { return r.feed(v.data(), v.length(), out); }
 };
 
 class ServerCallbacks : public NimBLEServerCallbacks {
-  void onConnect(NimBLEServer*, NimBLEConnInfo&) override {
+  // Bonded phones may always connect. A new phone only in SETUP mode or within 2 minutes of a short
+  // button press, so pairing needs someone standing at the feeder (plan.md §15 R1).
+  void onConnect(NimBLEServer* s, NimBLEConnInfo& info) override {
+    if (!pairingOpen() && !NimBLEDevice::isBonded(info.getIdAddress())) {
+      gui::message("New phone refused", "press button first", 2500);
+      s->disconnect(info.getConnHandle());
+      return;
+    }
     app::update([](Status& s) { s.ble = LinkState::Up; });
   }
   void onDisconnect(NimBLEServer*, NimBLEConnInfo&, int) override {
@@ -106,16 +106,23 @@ class ServerCallbacks : public NimBLEServerCallbacks {
     gui::passkey(key, true);  // shown on the OLED; user types it on the phone
     return key;
   }
+  // "Just Works" pairing gives an encrypted link that is NOT authenticated: nobody typed the OLED passkey.
+  // Drop it, and its bond, so only passkey-paired phones stay (plan.md §15 R1).
   void onAuthenticationComplete(NimBLEConnInfo& info) override {
     gui::passkey(0, false);
-    if (!info.isEncrypted()) NimBLEDevice::getServer()->disconnect(info.getConnHandle());
+    if (!info.isEncrypted() || !info.isAuthenticated()) {
+      NimBLEDevice::deleteBond(info.getIdAddress());
+      NimBLEDevice::getServer()->disconnect(info.getConnHandle());
+      return;
+    }
+    s_pairUntil = 0;  // one phone per button press
   }
 };
 
 class CommandCallbacks : public NimBLECharacteristicCallbacks {
   Reassembler rx;
   void onWrite(NimBLECharacteristic* c, NimBLEConnInfo&) override {
-    String msg;
+    std::string msg;
     if (!rx.feed(c->getValue(), msg)) return;
     JsonDocument cmd, ack;
     if (deserializeJson(cmd, msg)) return;
@@ -134,7 +141,7 @@ static NimBLECharacteristic* s_config = nullptr;
 class ConfigCallbacks : public NimBLECharacteristicCallbacks {
   Reassembler rx;
   void onWrite(NimBLECharacteristic* c, NimBLEConnInfo&) override {
-    String msg;
+    std::string msg;
     if (!rx.feed(c->getValue(), msg)) return;
     JsonDocument d;
     if (deserializeJson(d, msg)) return notifyChunked(s_config, R"({"ok":false,"error":"bad JSON"})");
@@ -155,7 +162,7 @@ class ConfigCallbacks : public NimBLECharacteristicCallbacks {
 class WifiCallbacks : public NimBLECharacteristicCallbacks {
   Reassembler rx;
   void onWrite(NimBLECharacteristic* c, NimBLEConnInfo&) override {
-    String msg;
+    std::string msg;
     if (!rx.feed(c->getValue(), msg)) return;
     JsonDocument d;
     if (deserializeJson(d, msg)) return;
@@ -228,7 +235,7 @@ class LogsCallbacks : public NimBLECharacteristicCallbacks {
 //   data [uint32 offset LE][bytes] (write without response), in 8 KB windows
 //   ctrl notify {"ok":true,"next_offset":X} after every window; {"ok":false,"next_offset":X} on a gap,
 //        so the phone rewinds to X
-//   ctrl {"op":"end"} -> SHA-256 checked -> {"ok":true} -> reboot -> health check / rollback
+//   ctrl {"op":"end","sig":"<base64>"} -> SHA-256 + signature checked -> {"ok":true} -> reboot -> health check / rollback
 static constexpr size_t OTA_WINDOW = 8192;
 
 // Every reply names what it answers ("op"), so the app never mistakes a late window ack for the
@@ -261,7 +268,7 @@ class OtaCtrlCallbacks : public NimBLECharacteristicCallbacks {
       return otaReply("begin", ok, ok ? nullptr : "begin failed");
     }
     if (!strcmp(op, "end")) {
-      bool ok = ota::writeEnd();
+      bool ok = ota::writeEnd(d["sig"] | "");  // {"op":"end","sig":"<base64>"} (R5)
       otaReply("end", ok, ok ? nullptr : "verify failed");
       if (ok && ota::target() == ota::Target::Firmware) power::requestReboot();  // a new web file needs no reboot
       return;
@@ -293,7 +300,11 @@ class OtaDataCallbacks : public NimBLECharacteristicCallbacks {
   }
 };
 
+// Writes need an encrypted AND authenticated (passkey) link: R1/R2. Notifications carry no secrets.
+static constexpr uint32_t WRITE_SECURE = NIMBLE_PROPERTY::WRITE_ENC | NIMBLE_PROPERTY::WRITE_AUTHEN;
+
 void begin(PowerMode mode, const char* name) {
+  s_mode = mode;
   NimBLEDevice::init(name);
   NimBLEDevice::setMTU(517);
   NimBLEDevice::setSecurityAuth(true /*bond*/, true /*MITM*/, true /*secure connections*/);
@@ -304,25 +315,25 @@ void begin(PowerMode mode, const char* name) {
 
   NimBLEService* feeder = s_server->createService(SVC_FEEDER);
   s_status = feeder->createCharacteristic(CHR_STATUS, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
-  feeder->createCharacteristic(CHR_COMMAND, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_ENC)
+  feeder->createCharacteristic(CHR_COMMAND, NIMBLE_PROPERTY::WRITE | WRITE_SECURE)
       ->setCallbacks(new CommandCallbacks());
   s_event = feeder->createCharacteristic(CHR_EVENT, NIMBLE_PROPERTY::NOTIFY);
   s_config = feeder->createCharacteristic(CHR_CONFIG,
-                                          NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_ENC | NIMBLE_PROPERTY::NOTIFY);
+                                          NIMBLE_PROPERTY::WRITE | WRITE_SECURE | NIMBLE_PROPERTY::NOTIFY);
   s_config->setCallbacks(new ConfigCallbacks());
   s_wifi = feeder->createCharacteristic(CHR_WIFI,
-                                        NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_ENC | NIMBLE_PROPERTY::NOTIFY);
+                                        NIMBLE_PROPERTY::WRITE | WRITE_SECURE | NIMBLE_PROPERTY::NOTIFY);
   s_wifi->setCallbacks(new WifiCallbacks());
   s_logs = feeder->createCharacteristic(CHR_LOGS,
-                                        NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_ENC | NIMBLE_PROPERTY::NOTIFY);
+                                        NIMBLE_PROPERTY::WRITE | WRITE_SECURE | NIMBLE_PROPERTY::NOTIFY);
   s_logs->setCallbacks(new LogsCallbacks());
-  feeder->createCharacteristic(CHR_TIME, NIMBLE_PROPERTY::WRITE)->setCallbacks(new TimeCallbacks());
+  feeder->createCharacteristic(CHR_TIME, NIMBLE_PROPERTY::WRITE | WRITE_SECURE)->setCallbacks(new TimeCallbacks());
 
   NimBLEService* otaSvc = s_server->createService(SVC_OTA);
   s_otaCtrl = otaSvc->createCharacteristic(CHR_OTA_CTRL,
-                                           NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_ENC | NIMBLE_PROPERTY::NOTIFY);
+                                           NIMBLE_PROPERTY::WRITE | WRITE_SECURE | NIMBLE_PROPERTY::NOTIFY);
   s_otaCtrl->setCallbacks(new OtaCtrlCallbacks());
-  otaSvc->createCharacteristic(CHR_OTA_DATA, NIMBLE_PROPERTY::WRITE_NR | NIMBLE_PROPERTY::WRITE_ENC)
+  otaSvc->createCharacteristic(CHR_OTA_DATA, NIMBLE_PROPERTY::WRITE_NR | WRITE_SECURE)
       ->setCallbacks(new OtaDataCallbacks());
 
   NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();

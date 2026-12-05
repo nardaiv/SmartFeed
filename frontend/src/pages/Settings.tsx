@@ -12,6 +12,7 @@ export function Settings({ transport, info, ota, onInfoChange }: {
   const [relErr, setRelErr] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [file, setFile] = useState<File | null>(null);
+  const [sigFile, setSigFile] = useState<File | null>(null);
   const [cloudUrl, setCloudUrl] = useState(info?.cloud.url ?? "");
   const [code, setCode] = useState("");
   const [pin, setPin] = useState("");
@@ -52,12 +53,15 @@ export function Settings({ transport, info, ota, onInfoChange }: {
   };
 
   const upload = async () => {
-    if (!file) return;
+    if (!file || !sigFile) return;
     const form = new FormData();
+    // The signature goes first so the feeder has it when the image finishes (plan.md §15 R5).
+    form.append("sig", (await sigFile.text()).trim());
     form.append("firmware", file);
     setMsg("Uploading…");
     const res = await localFetch("/api/ota/upload", { method: "POST", body: form });
-    setMsg(res.ok ? "Uploaded, feeder is rebooting" : `Upload failed (${res.status})`);
+    const body = await res.json().catch(() => ({}));
+    setMsg(res.ok ? "Uploaded and verified, feeder is rebooting" : `Upload failed: ${body.error ?? res.status}`);
   };
 
   return (
@@ -97,8 +101,10 @@ export function Settings({ transport, info, ota, onInfoChange }: {
         {transport.kind === "local" && (
           <details>
             <summary>Manual upload (no internet on the feeder)</summary>
-            <input type="file" accept=".bin" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
-            <button disabled={!file} onClick={upload}>Upload firmware</button>
+            <p className="muted small">Pick <b>firmware.bin</b> and its <b>firmware.bin.sig</b> from the same GitHub release. The feeder only installs signed firmware.</p>
+            <label>Firmware <input type="file" accept=".bin" onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></label>
+            <label>Signature <input type="file" accept=".sig" onChange={(e) => setSigFile(e.target.files?.[0] ?? null)} /></label>
+            <button disabled={!file || !sigFile} onClick={upload}>Upload firmware</button>
           </details>
         )}
       </section>

@@ -16,6 +16,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: pip install platformio
+      - run: pio test -d hardware -e native   # pure logic on the runner (plan.md §15 R10)
       - run: pio run -d hardware -e esp32s3 -e esp32s3-bench
 
   frontend:

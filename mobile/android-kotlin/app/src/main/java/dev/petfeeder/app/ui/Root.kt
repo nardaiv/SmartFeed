@@ -1,5 +1,10 @@
 package dev.petfeeder.app.ui
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -50,7 +55,19 @@ fun PetFeederRoot(vm: FeederViewModel) {
             }
         },
     ) { pad ->
-        val m = Modifier.padding(pad)
+      Column(Modifier.padding(pad)) {
+        val m = Modifier.weight(1f)
+        if (ui.reconnecting) {
+            // BLE dropped (plan.md §15 R7): say so instead of looking connected while actions fail.
+            Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    "Bluetooth connection lost. Reconnecting…",
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
+        }
         when {
             !connected -> ConnectScreen(vm, ui, m)
             ui.info?.mode == "setup" -> SetupScreen(vm, m)   // factory-fresh feeder: Wi-Fi first
@@ -59,6 +76,7 @@ fun PetFeederRoot(vm: FeederViewModel) {
             tab == Tab.History -> HistoryScreen(vm, ui, m)
             else -> SettingsScreen(vm, ui, m)
         }
+      }
     }
     if (ui.needPin) PinDialog(onSubmit = vm::submitPin, onDismiss = vm::dismissPin)
 }

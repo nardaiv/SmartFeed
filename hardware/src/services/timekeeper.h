@@ -9,7 +9,7 @@ namespace timekeeper {
 
 void begin(const char* tz);     // restore time from RTC memory / DS3231 / NVS snapshot
 void startNtp();                // call once Wi-Fi STA has an IP
-void setFromClient(uint32_t epoch, const char* source);
+bool setFromClient(uint32_t epoch, const char* source);  // false: implausible or > 1 day off a synced clock
 bool synced();
 bool valid();                   // we have *some* plausible time (synced or estimated)
 void snapshot();                // persist now() to NVS (hourly + before deep sleep)

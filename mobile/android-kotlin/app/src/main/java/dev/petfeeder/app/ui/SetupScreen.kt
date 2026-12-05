@@ -19,6 +19,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import dev.petfeeder.app.model.ProvisionState
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
@@ -29,6 +31,7 @@ fun SetupScreen(vm: FeederViewModel, modifier: Modifier) {
     val scope = rememberCoroutineScope()
     var ssid by remember { mutableStateOf("") }
     val passState = rememberTextFieldState()
+    val pinState = rememberTextFieldState()
     var state by remember { mutableStateOf<ProvisionState?>(null) }
     val busy = state?.state == "connecting"
 
@@ -37,9 +40,26 @@ fun SetupScreen(vm: FeederViewModel, modifier: Modifier) {
         Text("Use a 2.4 GHz network. The feeder tries it first and only keeps it if it works.", style = MaterialTheme.typography.bodySmall)
         OutlinedTextField(ssid, { ssid = it }, label = { Text("Network name (SSID)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         OutlinedSecureTextField(passState, label = { Text("Password") }, modifier = Modifier.fillMaxWidth())
-        Button(enabled = ssid.isNotBlank() && !busy, onClick = {
-            val flow = vm.provisionWifi(ssid, passState.text.toString()) ?: return@Button
+        // plan.md §15 R6: without a PIN anyone on the Wi-Fi can control the feeder.
+        OutlinedSecureTextField(
+            pinState, label = { Text("Feeder PIN (recommended, 4–8 digits)") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text("Without a PIN, anyone on your Wi-Fi can feed or change settings.", style = MaterialTheme.typography.bodySmall)
+        val pin = pinState.text.toString()
+        val pinOk = pin.isEmpty() || (pin.length in 4..8 && pin.all { it.isDigit() })
+        Button(enabled = ssid.isNotBlank() && !busy && pinOk, onClick = {
             scope.launch {
+                if (pin.isNotEmpty()) {
+                    try {
+                        vm.setPinOverBle(pin)
+                    } catch (e: Exception) {
+                        state = ProvisionState("fail", error = "PIN: ${e.message}")
+                        return@launch
+                    }
+                }
+                val flow = vm.provisionWifi(ssid, passState.text.toString()) ?: return@launch
                 flow.catch { state = ProvisionState("fail", error = it.message) }.collect { state = it }
             }
         }) { Text("Connect") }

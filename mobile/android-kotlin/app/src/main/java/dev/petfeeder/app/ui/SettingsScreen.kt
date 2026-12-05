@@ -1,5 +1,8 @@
 package dev.petfeeder.app.ui
 
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.Button
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -24,31 +27,29 @@ import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.maxLengthReject
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
-import dev.petfeeder.app.transport.Transport
 
 @Composable
 fun SettingsScreen(vm: FeederViewModel, ui: UiState, modifier: Modifier) {
-    var wifi by remember { mutableStateOf(false) }
+    var device by rememberSaveable { mutableStateOf(false) }
     var cloud by remember { mutableStateOf(false) }
-    Column(modifier.padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    if (device) return DeviceSettingsScreen(vm, ui, onBack = { device = false }, modifier = modifier)
+    Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Settings", style = MaterialTheme.typography.headlineSmall)
-        ui.info?.let { Text("${it.deviceId} · firmware ${it.fw} · web ${it.www} · ${it.model}") }
-        OutlinedButton(onClick = vm::syncTime) { Text("Set the feeder clock from this phone") }
-        OutlinedButton(onClick = vm::refresh) { Text("Refresh") }
-        if (ui.transportKind == Transport.Kind.BLE) OutlinedButton(onClick = { wifi = true }) { Text("Change Wi-Fi") }
-        OutlinedButton(onClick = { cloud = true }) { Text("Cloud account and remote alerts") }
-        OutlinedButton(onClick = vm::disconnect) { Text("Disconnect") }
-        Text(
-            "ECO mode turns Wi-Fi and Bluetooth off to save the battery; switch back with the button on the feeder.",
-            style = MaterialTheme.typography.bodySmall,
-        )
+        SmartCard(Modifier.fillMaxWidth()) {
+            Text(ui.config?.name?.ifBlank { null } ?: "Feeder", style = MaterialTheme.typography.titleMedium)
+            ui.info?.let { Caption("${it.deviceId} · firmware ${it.fw} · web ${it.www} · ${it.model}") }
+            Button(onClick = { device = true }, modifier = Modifier.fillMaxWidth()) { Text("Feeder settings") }
+            Caption("Wi-Fi, name and time zone, feeding, food container, scale, screen and power, updates, PIN, restart and reset.")
+        }
+        SmartCard(Modifier.fillMaxWidth()) {
+            Text("This app", style = MaterialTheme.typography.titleMedium)
+            OutlinedButton(onClick = { cloud = true }, modifier = Modifier.fillMaxWidth()) { Text("Cloud account and remote alerts") }
+            OutlinedButton(onClick = vm::refresh, modifier = Modifier.fillMaxWidth()) { Text("Refresh") }
+            OutlinedButton(onClick = vm::disconnect, modifier = Modifier.fillMaxWidth()) { Text("Disconnect") }
+        }
+        Caption("ECO mode turns Wi-Fi and Bluetooth off to save the battery; switch back with the button on the feeder.")
     }
     if (cloud) CloudDialog(vm, ui) { cloud = false }
-    if (wifi) AlertDialog(
-        onDismissRequest = { wifi = false },
-        confirmButton = { TextButton(onClick = { wifi = false }) { Text("Close") } },
-        text = { SetupScreen(vm, Modifier) },
-    )
 }
 
 @Composable

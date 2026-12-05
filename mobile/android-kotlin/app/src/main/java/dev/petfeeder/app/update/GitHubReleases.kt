@@ -26,9 +26,12 @@ data class GhRelease(
     fun asset(name: String) = assets.firstOrNull { it.name == name }
 }
 
-/** manifest.json published with every release (docs/protocol.md §6). */
+/**
+ * One file of manifest.json, published with every release (docs/protocol.md §6).
+ * [sig]: base64 ECDSA P-256 signature over the file's SHA-256, checked by the feeder (plan.md §15 R5).
+ */
 @Serializable
-data class ManifestPart(val url: String, val size: Long, val sha256: String)
+data class ManifestPart(val url: String, val size: Long, val sha256: String, val sig: String = "")
 
 @Serializable
 data class Manifest(

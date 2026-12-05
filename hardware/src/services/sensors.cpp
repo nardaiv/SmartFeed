@@ -10,6 +10,7 @@
 #include "drivers/scale.h"
 #include "drivers/ultrasonic.h"
 #include "pins.h"
+#include "services/ble_service.h"
 #include "services/gui.h"
 #include "services/power_manager.h"
 #include "services/storage.h"
@@ -27,7 +28,10 @@ static bool s_batteryLowReported = false;
 
 static void handleGesture(button::Gesture g) {
   switch (g) {
-    case button::Gesture::Short: gui::onButtonActivity(true); break;
+    case button::Gesture::Short:
+      gui::onButtonActivity(true);
+      ble::openPairing();
+      break;
     case button::Gesture::Feed: gui::onButtonActivity(false); app::requestFeed(0, FeedSource::Button); break;
     case button::Gesture::ModeToggle: power::requestToggle(); break;
     case button::Gesture::Setup: power::requestMode(PowerMode::Setup); break;

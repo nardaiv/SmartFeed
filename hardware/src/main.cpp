@@ -1,4 +1,4 @@
-// ESP32-S3 Smart Pet Feeder: boot sequence.
+// ESP32-S3 SmartFeed: boot sequence.
 // See plan.md (phases) and docs/architecture.md (how the parts fit together).
 //
 // Order matters:

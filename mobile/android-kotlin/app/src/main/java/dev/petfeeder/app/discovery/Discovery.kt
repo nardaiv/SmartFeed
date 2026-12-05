@@ -1,4 +1,4 @@
-// Finding feeders: BLE scan for the feeder service UUID (setup / no Wi-Fi) and mDNS `_petfeeder._tcp` (home LAN).
+// Finding feeders: BLE scan for the feeder service UUID (setup / no Wi-Fi) and mDNS `_smartfeed._tcp` (home LAN).
 package dev.petfeeder.app.discovery
 
 import android.annotation.SuppressLint
@@ -41,7 +41,7 @@ fun scanBle(context: Context): Flow<Found.Ble> = callbackFlow {
     }
     val cb = object : ScanCallback() {
         override fun onScanResult(type: Int, r: ScanResult) {
-            trySend(Found.Ble(r.device, r.scanRecord?.deviceName ?: r.device.name ?: "Pet feeder", r.rssi))
+            trySend(Found.Ble(r.device, r.scanRecord?.deviceName ?: r.device.name ?: "SmartFeed", r.rssi))
         }
         override fun onScanFailed(errorCode: Int) { close(IllegalStateException("BLE scan failed ($errorCode)")) }
     }
@@ -51,7 +51,7 @@ fun scanBle(context: Context): Flow<Found.Ble> = callbackFlow {
     awaitClose { runCatching { scanner.stopScan(cb) } }
 }
 
-/** mDNS browse for `_petfeeder._tcp` (the firmware registers it next to `_http._tcp`). */
+/** mDNS browse for `_smartfeed._tcp` (the firmware registers it next to `_http._tcp`). */
 fun browseLan(context: Context): Flow<Found.Lan> = callbackFlow {
     val nsd = context.getSystemService(NsdManager::class.java)
     fun emitResolved(info: NsdServiceInfo) {
@@ -73,6 +73,6 @@ fun browseLan(context: Context): Flow<Found.Lan> = callbackFlow {
         override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) { close(IllegalStateException("mDNS failed ($errorCode)")) }
         override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
     }
-    nsd.discoverServices("_petfeeder._tcp", NsdManager.PROTOCOL_DNS_SD, listener)
+    nsd.discoverServices("_smartfeed._tcp", NsdManager.PROTOCOL_DNS_SD, listener)
     awaitClose { runCatching { nsd.stopServiceDiscovery(listener) } }
 }

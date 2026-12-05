@@ -62,6 +62,17 @@ void begin(PowerMode mode) {
   }
 }
 
+static volatile bool s_healthy = false;
+
+// True while a freshly installed image is still on probation (plan.md §15 R8). Sleeping now would reboot
+// before the health mark, and the bootloader would roll back to the old firmware.
+bool updateOnProbation() {
+  if (s_healthy) return false;
+  esp_ota_img_states_t st;
+  return esp_ota_get_state_partition(esp_ota_get_running_partition(), &st) == ESP_OK &&
+         st == ESP_OTA_IMG_PENDING_VERIFY;
+}
+
 void requestToggle() { s_request = Request::Toggle; }
 void requestReboot() { s_request = Request::Reboot; }
 void requestMode(PowerMode m) {
@@ -153,6 +164,10 @@ static void apply(Request r) {
       return;
     case Request::Eco:
       if (s_mode == PowerMode::Eco) return;
+      if (updateOnProbation()) {
+        gui::message("Just updated", "ECO in a minute", 2500);
+        return;
+      }
       saveMode(PowerMode::Eco);
       app::postEvent(EventType::ModeChanged, FeedSource::Button, 0, 0, static_cast<int32_t>(PowerMode::Eco));
       buzzer::play(buzzer::Pattern::ModeEco);
@@ -204,6 +219,7 @@ static void task(void*) {
     }
     if (!healthy && millis() - bootMs > cfg::HEALTHY_AFTER_MS) {
       healthy = true;
+      s_healthy = true;
       wdt::markHealthy();
       // OTA health check passed: keep this image (cancels bootloader rollback, plan.md §6.6).
       esp_ota_mark_app_valid_cancel_rollback();

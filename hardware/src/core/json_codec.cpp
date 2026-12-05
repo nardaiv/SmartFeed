@@ -33,6 +33,7 @@ void info(JsonObject o) {
   cloud["url"] = c.cloudUrl;
   o["ota_repo"] = c.otaRepo;
   o["pin_set"] = localauth::pinSet();
+  if (WiFi.status() == WL_CONNECTED) o["wifi_ssid"] = WiFi.SSID();  // home network the feeder is on
 }
 
 void status(JsonObject o, const Status& s) {

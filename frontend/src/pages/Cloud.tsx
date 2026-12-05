@@ -1,7 +1,30 @@
 // Cloud-only pages (built with --mode cloud): account + device list + pairing code.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { fetchPublicConfig, googleLogin, loadGoogle } from "../lib/cloudAuth";
+
+function GoogleButton({ clientId, onLogin, onError }: { clientId: string; onLogin: () => void; onError: (m: string) => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let live = true;
+    loadGoogle().then((gsi) => {
+      if (!live || !box.current) return;
+      gsi.initialize({
+        client_id: clientId,
+        callback: async ({ credential }) => {
+          const err = await googleLogin(credential);
+          if (err) onError(err); else onLogin();
+        },
+      });
+      gsi.renderButton(box.current, { type: "standard", theme: "outline", size: "large", text: "continue_with", shape: "pill", width: 280 });
+    }).catch((e: Error) => live && onError(e.message));
+    return () => { live = false; };
+  }, [clientId]); // eslint-disable-line react-hooks/exhaustive-deps
+  return <div ref={box} style={{ display: "flex", justifyContent: "center", minHeight: 44 }} />;
+}
 
 export function CloudLogin({ onLogin }: { onLogin: () => void }) {
+  const [googleId, setGoogleId] = useState("");
+  useEffect(() => { fetchPublicConfig().then((c) => setGoogleId(c.googleClientId)); }, []);
   const [mode, setMode] = useState<"login" | "signup">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -20,8 +43,14 @@ export function CloudLogin({ onLogin }: { onLogin: () => void }) {
 
   return (
     <div className="app setup">
-      <h1>🐾 Pet Feeder Cloud</h1>
+      <h1>🐾 SmartFeed Cloud</h1>
       <p className="muted">An account is only needed for remote access. The feeder works fully without one.</p>
+      {googleId && (
+        <section className="card">
+          <GoogleButton clientId={googleId} onLogin={onLogin} onError={setErr} />
+          <p className="muted small" style={{ textAlign: "center", margin: "8px 0 0" }}>or use email and password</p>
+        </section>
+      )}
       <form className="card" onSubmit={submit}>
         <label>Email <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} /></label>
         <label>Password <input type="password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} /></label>

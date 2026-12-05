@@ -163,14 +163,7 @@ void factoryReset() {
 
 // ------------------------------------------------------------------ logs ---
 
-uint16_t crc16(const uint8_t* data, size_t len) {  // CRC-16/CCITT-FALSE
-  uint16_t crc = 0xFFFF;
-  while (len--) {
-    crc ^= static_cast<uint16_t>(*data++) << 8;
-    for (int i = 0; i < 8; i++) crc = (crc & 0x8000) ? (crc << 1) ^ 0x1021 : crc << 1;
-  }
-  return crc;
-}
+uint16_t crc16(const uint8_t* data, size_t len) { return core::crc16(data, len); }
 
 String logPathForDay(uint32_t ts) {
   time_t t = ts;
@@ -193,9 +186,7 @@ String wwwVersion() {
   return v;
 }
 
-bool recordValid(const LogRecord& r) {
-  return crc16(reinterpret_cast<const uint8_t*>(&r), sizeof(r) - sizeof(r.crc16)) == r.crc16;
-}
+bool recordValid(const LogRecord& r) { return core::recordValid(r); }
 
 void recordToJson(const LogRecord& r, JsonObject o) {
   static const char* types[] = {"sample", "feed", "event"};
@@ -246,7 +237,7 @@ static void pruneOldest() {
 }
 
 static void writeRecord(LogRecord r) {
-  r.crc16 = crc16(reinterpret_cast<const uint8_t*>(&r), sizeof(r) - sizeof(r.crc16));
+  core::sealRecord(r);
   File f = LittleFS.open(logPathForDay(r.ts), "a", true);
   if (!f) {
     log_e("log open failed");

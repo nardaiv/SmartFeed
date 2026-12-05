@@ -37,6 +37,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.petfeeder.app.BuildConfig
+import dev.petfeeder.app.cloud.GoogleSignIn
 import dev.petfeeder.app.transport.Transport
 
 /** Optional cloud account (Phase 14): remote control from anywhere, pairing, remote alerts. */
@@ -59,7 +61,10 @@ fun CloudDialog(vm: FeederViewModel, ui: UiState, onClose: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall,
                 )
                 if (cloud.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                if (!cloud.loggedIn) LoginForm(cloud.url) { url, email, pass, signup -> vm.cloudLogin(url, email, pass, signup) }
+                if (!cloud.loggedIn) LoginForm(
+                    cloud.url,
+                    onGoogle = { url -> vm.cloudGoogleLogin(url) { id -> GoogleSignIn.idToken(ctx, id) } },
+                ) { url, email, pass, signup -> vm.cloudLogin(url, email, pass, signup) }
                 else {
                     Text("Signed in to ${cloud.url}")
                     Text("Your feeders", style = MaterialTheme.typography.titleMedium)
@@ -104,13 +109,17 @@ fun CloudDialog(vm: FeederViewModel, ui: UiState, onClose: () -> Unit) {
 }
 
 @Composable
-private fun LoginForm(defaultUrl: String, onSubmit: (String, String, String, Boolean) -> Unit) {
+private fun LoginForm(defaultUrl: String, onGoogle: (String) -> Unit, onSubmit: (String, String, String, Boolean) -> Unit) {
     var url by remember { mutableStateOf(defaultUrl) }
     var email by remember { mutableStateOf("") }
     val passState = rememberTextFieldState()
     val pass = passState.text.toString()
     val ok = url.startsWith("http") && "@" in email && pass.length >= 8
     OutlinedTextField(url, { url = it }, label = { Text("Server") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+    if (BuildConfig.GOOGLE_WEB_CLIENT_ID.isNotBlank()) {
+        Button(onClick = { onGoogle(url) }, enabled = url.startsWith("http"), modifier = Modifier.fillMaxWidth()) { Text("Continue with Google") }
+        Text("or use email and password", style = MaterialTheme.typography.bodySmall)
+    }
     OutlinedTextField(email, { email = it }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
     OutlinedSecureTextField(passState, label = { Text("Password (8+ characters)") }, modifier = Modifier.fillMaxWidth())

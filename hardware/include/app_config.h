@@ -35,7 +35,7 @@ constexpr uint16_t VBAT_LOW_MV       = 3400;
 constexpr uint16_t VBAT_EMERGENCY_MV = 3300;
 
 // Network
-constexpr const char* MDNS_NAME   = "petfeeder";
+constexpr const char* MDNS_NAME   = "smartfeed";
 constexpr const char* NTP_1       = "id.pool.ntp.org";
 constexpr const char* NTP_2       = "pool.ntp.org";
 constexpr const char* DEFAULT_TZ  = "WIB-7";   // POSIX TZ for UTC+7

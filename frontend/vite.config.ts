@@ -10,7 +10,7 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "");
   const isDevice = mode === "device";
   // During `npm run dev`, proxy API calls to a real feeder (or the Go server in cloud mode).
-  const target = isDevice ? env.DEVICE_URL || "http://petfeeder.local" : env.CLOUD_URL || "http://localhost:8080";
+  const target = isDevice ? env.DEVICE_URL || "http://smartfeed.local" : env.CLOUD_URL || "http://localhost:8080";
 
   return {
     plugins: [react(), ...(isDevice ? [viteSingleFile()] : [])],

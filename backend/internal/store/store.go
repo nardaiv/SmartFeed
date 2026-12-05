@@ -23,9 +23,10 @@ var ErrNotFound = errors.New("not found")
 type Store struct{ db *sql.DB }
 
 type User struct {
-	ID     int64
-	Email  string
-	PwHash string
+	ID        int64
+	Email     string
+	PwHash    string // empty for accounts created with Google only (no password login possible)
+	GoogleSub string // Google account ID, empty if not linked
 }
 
 type Device struct {
@@ -73,7 +74,25 @@ func Open(dataDir string) (*Store, error) {
 	if _, err := db.Exec(schema); err != nil {
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
+	if err := migrate(db); err != nil {
+		return nil, fmt.Errorf("migrate: %w", err)
+	}
 	return &Store{db: db}, nil
+}
+
+// migrate applies changes that CREATE IF NOT EXISTS cannot express. Each step is idempotent.
+func migrate(db *sql.DB) error {
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('users') WHERE name='google_sub'`).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 { // Google sign-in: a stable Google account ID per user
+		if _, err := db.Exec(`ALTER TABLE users ADD COLUMN google_sub TEXT`); err != nil {
+			return err
+		}
+	}
+	_, err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL`)
+	return err
 }
 
 func (s *Store) Close() error { return s.db.Close() }
@@ -90,13 +109,37 @@ func (s *Store) CreateUser(ctx context.Context, email, pwHash string) (int64, er
 }
 
 func (s *Store) UserByEmail(ctx context.Context, email string) (User, error) {
+	return s.oneUser(ctx, `WHERE email=?`, email)
+}
+
+func (s *Store) UserByGoogleSub(ctx context.Context, sub string) (User, error) {
+	return s.oneUser(ctx, `WHERE google_sub=?`, sub)
+}
+
+func (s *Store) oneUser(ctx context.Context, where string, arg any) (User, error) {
 	var u User
-	err := s.db.QueryRowContext(ctx, `SELECT id, email, pw_hash FROM users WHERE email=?`, email).
-		Scan(&u.ID, &u.Email, &u.PwHash)
+	err := s.db.QueryRowContext(ctx, `SELECT id, email, pw_hash, COALESCE(google_sub,'') FROM users `+where, arg).
+		Scan(&u.ID, &u.Email, &u.PwHash, &u.GoogleSub)
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, ErrNotFound
 	}
 	return u, err
+}
+
+// CreateGoogleUser makes an account that can only sign in with Google (empty password hash).
+func (s *Store) CreateGoogleUser(ctx context.Context, email, sub string) (int64, error) {
+	res, err := s.db.ExecContext(ctx, `INSERT INTO users(email, pw_hash, google_sub, created_at) VALUES(?,?,?,?)`,
+		email, "", sub, time.Now().Unix())
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+// LinkGoogle attaches a Google account to an existing user.
+func (s *Store) LinkGoogle(ctx context.Context, userID int64, sub string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE users SET google_sub=? WHERE id=?`, sub, userID)
+	return err
 }
 
 func (s *Store) CreateSession(ctx context.Context, tokenHash string, userID int64, ttl time.Duration) error {

@@ -17,6 +17,10 @@ data class CloudDevice(val id: String, val name: String = "", val fw: String = "
 @Serializable
 data class Claim(val code: String, @SerialName("expires_at") val expiresAt: Long = 0)
 
+/** What the server offers (`GET /api/v1/config`); `googleClientId` is empty when Google sign-in is off. */
+@Serializable
+data class PublicConfig(val googleClientId: String = "", val signupEnabled: Boolean = true)
+
 /** [serverUrl] is any instance (default hosted or self-hosted): the domain is just this setting. */
 class CloudClient(val client: OkHttpClient, serverUrl: String, var token: String? = null) {
     val http = Http(client, serverUrl) { token }
@@ -27,6 +31,15 @@ class CloudClient(val client: OkHttpClient, serverUrl: String, var token: String
         val body = buildJsonObject { put("email", email); put("password", password) }.toString()
         if (signup) http.post("/api/v1/auth/signup", body)
         val res = ProtocolJson.parseToJsonElement(http.post("/api/v1/auth/login", body)).jsonObject
+        return res["token"]!!.jsonPrimitive.content.also { token = it }
+    }
+
+    suspend fun publicConfig(): PublicConfig = ProtocolJson.decodeFromString(http.get("/api/v1/config"))
+
+    /** Signs in with a Google ID token (the server verifies it); keeps the same session token as [login]. */
+    suspend fun googleLogin(idToken: String): String {
+        val body = buildJsonObject { put("id_token", idToken) }.toString()
+        val res = ProtocolJson.parseToJsonElement(http.post("/api/v1/auth/google", body)).jsonObject
         return res["token"]!!.jsonPrimitive.content.also { token = it }
     }
 

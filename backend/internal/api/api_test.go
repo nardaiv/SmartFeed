@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/OWNER/petfeeder/backend/internal/api"
+	"github.com/OWNER/petfeeder/backend/internal/auth"
 	"github.com/OWNER/petfeeder/backend/internal/config"
 	"github.com/OWNER/petfeeder/backend/internal/hub"
 	"github.com/OWNER/petfeeder/backend/internal/notify"
@@ -159,5 +161,142 @@ func TestSignupValidation(t *testing.T) {
 	ts := newServer(t)
 	if code := post(t, http.DefaultClient, ts.URL+"/api/v1/auth/signup", map[string]string{"email": "nope", "password": "short"}, nil); code != 400 {
 		t.Fatalf("want 400, got %d", code)
+	}
+}
+
+// ---------------------------------------------------------------- Google sign-in
+
+type fakeGoogle struct {
+	ids map[string]auth.GoogleIdentity
+}
+
+func (f fakeGoogle) Verify(_ context.Context, tok string) (auth.GoogleIdentity, error) {
+	if id, ok := f.ids[tok]; ok {
+		return id, nil
+	}
+	return auth.GoogleIdentity{}, errors.New("bad token")
+}
+
+func newGoogleServer(t *testing.T, signup bool, v auth.GoogleVerifier) *httptest.Server {
+	t.Helper()
+	cfg := config.Config{PublicURL: "http://test", DataDir: t.TempDir(), SignupEnabled: signup, RetentionDays: 90, GoogleClientID: "web-id"}
+	st, err := store.Open(cfg.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	srv := api.New(cfg, st, hub.New(), notify.New(st, notify.Options{NtfyURL: "http://127.0.0.1:1"}), nil)
+	if v != nil {
+		srv.SetGoogleVerifier(v)
+	}
+	ts := httptest.NewServer(srv.Routes())
+	t.Cleanup(ts.Close)
+	return ts
+}
+
+func googleLogin(t *testing.T, c *http.Client, ts *httptest.Server, tok string) (int, string) {
+	t.Helper()
+	var out struct{ Token string }
+	return post(t, c, ts.URL+"/api/v1/auth/google", map[string]string{"id_token": tok}, &out), out.Token
+}
+
+func uidOf(t *testing.T, ts *httptest.Server, token string) int64 {
+	t.Helper()
+	req, _ := http.NewRequest("GET", ts.URL+"/api/v1/me", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var me struct{ ID int64 }
+	json.NewDecoder(res.Body).Decode(&me)
+	if res.StatusCode != 200 {
+		t.Fatalf("me: %d", res.StatusCode)
+	}
+	return me.ID
+}
+
+func TestGoogleLoginCreatesAndReturns(t *testing.T) {
+	ts := newGoogleServer(t, true, fakeGoogle{ids: map[string]auth.GoogleIdentity{
+		"t1": {Sub: "g-1", Email: "new@example.com", EmailVerified: true},
+		"t2": {Sub: "g-1", Email: "renamed@example.com", EmailVerified: true}, // same account, email changed
+		"t3": {Sub: "g-2", Email: "x@example.com", EmailVerified: false},
+	}})
+	c := &http.Client{}
+	code, tok1 := googleLogin(t, c, ts, "t1")
+	if code != 200 || tok1 == "" {
+		t.Fatalf("first login: %d", code)
+	}
+	code, tok2 := googleLogin(t, c, ts, "t2")
+	if code != 200 || uidOf(t, ts, tok1) != uidOf(t, ts, tok2) {
+		t.Fatalf("second login must land in the same account (code %d)", code)
+	}
+	if code, _ := googleLogin(t, c, ts, "t3"); code != 401 {
+		t.Fatalf("unverified email: %d", code)
+	}
+	if code, _ := googleLogin(t, c, ts, "garbage"); code != 401 {
+		t.Fatalf("bad token: %d", code)
+	}
+	// A Google-only account has no password: password login must not work, even with an empty one.
+	for _, pw := range []string{"", "anything-at-all"} {
+		if code := post(t, c, ts.URL+"/api/v1/auth/login", map[string]string{"email": "new@example.com", "password": pw}, nil); code != 401 {
+			t.Fatalf("password login on a Google-only account: %d", code)
+		}
+	}
+}
+
+func TestGoogleLinksExistingPasswordAccount(t *testing.T) {
+	ts := newGoogleServer(t, true, fakeGoogle{ids: map[string]auth.GoogleIdentity{
+		"t": {Sub: "g-9", Email: "Owner@Example.com", EmailVerified: true},
+		"u": {Sub: "g-10", Email: "owner@example.com", EmailVerified: true}, // a different Google account, same email
+	}})
+	c := &http.Client{}
+	var pw struct{ Token string }
+	if code := post(t, c, ts.URL+"/api/v1/auth/signup", map[string]string{"email": "owner@example.com", "password": "hunter2hunter2"}, &pw); code != 200 {
+		t.Fatalf("signup: %d", code)
+	}
+	code, tok := googleLogin(t, c, ts, "t")
+	if code != 200 || uidOf(t, ts, tok) != uidOf(t, ts, pw.Token) {
+		t.Fatalf("Google login should link to the password account (code %d)", code)
+	}
+	if code := post(t, c, ts.URL+"/api/v1/auth/login", map[string]string{"email": "owner@example.com", "password": "hunter2hunter2"}, nil); code != 200 {
+		t.Fatalf("password login should still work after linking: %d", code)
+	}
+	if code, _ := googleLogin(t, c, ts, "u"); code != 409 {
+		t.Fatalf("second Google account on a linked email: %d, want 409", code)
+	}
+}
+
+func TestGoogleRespectsClosedSignupAndDisabledFeature(t *testing.T) {
+	ids := fakeGoogle{ids: map[string]auth.GoogleIdentity{"t": {Sub: "g-1", Email: "a@example.com", EmailVerified: true}}}
+	if code, _ := googleLogin(t, &http.Client{}, newGoogleServer(t, false, ids), "t"); code != 403 {
+		t.Fatalf("closed sign-ups: %d, want 403", code)
+	}
+	// No verifier configured (cfg without a client ID).
+	ts := newServer(t)
+	if code, _ := googleLogin(t, &http.Client{}, ts, "t"); code != 404 {
+		t.Fatalf("feature off: %d, want 404", code)
+	}
+}
+
+func TestPublicConfigShowsClientIDOnlyWhenEnabled(t *testing.T) {
+	get := func(ts *httptest.Server) (id string) {
+		res, err := http.Get(ts.URL + "/api/v1/config")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var cfg struct {
+			GoogleClientID string `json:"googleClientId"`
+		}
+		json.NewDecoder(res.Body).Decode(&cfg)
+		return cfg.GoogleClientID
+	}
+	if got := get(newGoogleServer(t, true, fakeGoogle{})); got != "web-id" {
+		t.Fatalf("enabled: %q", got)
+	}
+	if got := get(newServer(t)); got != "" {
+		t.Fatalf("disabled: %q", got)
 	}
 }

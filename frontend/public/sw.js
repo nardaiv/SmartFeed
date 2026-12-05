@@ -3,7 +3,7 @@ self.addEventListener("push", (event) => {
   let m = {};
   try { m = event.data ? event.data.json() : {}; } catch { m = { body: event.data && event.data.text() }; }
   event.waitUntil(
-    self.registration.showNotification(m.title || "Pet feeder", {
+    self.registration.showNotification(m.title || "SmartFeed", {
       body: m.body || "",
       tag: m.device_id || "petfeeder",   // replaces the previous alert for the same feeder
       data: { url: "/" },

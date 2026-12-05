@@ -28,6 +28,7 @@ private class FakeFeeder(val dropRate: Double = 0.0, val ackDropRate: Double = 0
     val queue = ArrayDeque<OtaReply>()
     var installed: ByteArray? = null
     var begins = 0
+    var endJson = ""
 
     fun reply(op: String, ok: Boolean, err: String? = null) = OtaReply(op, ok, flash.size(), err)
 
@@ -44,6 +45,7 @@ private class FakeFeeder(val dropRate: Double = 0.0, val ackDropRate: Double = 0
                 reply("begin", true)
             }
             "end" -> {
+                endJson = json
                 active = false
                 val ok = BleOta.sha256Hex(flash.toByteArray()) == sha
                 if (ok) installed = flash.toByteArray()
@@ -141,5 +143,13 @@ class BleOtaTest {
         val e = runCatching { BleOta(corrupting, image).run() }.exceptionOrNull()
         assertTrue("$e", e is OtaException && e.message == "verify failed")
         assertEquals(null, feeder.installed)
+    }
+
+    @Test fun endCarriesTheReleaseSignature() = runTest {
+        val dev = FakeFeeder()
+        val image = Random(7).nextBytes(20_000)
+        BleOta(FakeLink(dev), image, sig = "MEUCIQ+sig/==").run()
+        assertEquals("""{"op":"end","sig":"MEUCIQ+sig/=="}""", dev.endJson)
+        assertArrayEquals(image, dev.installed)
     }
 }

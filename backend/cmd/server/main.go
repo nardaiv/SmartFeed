@@ -1,4 +1,4 @@
-// Pet feeder cloud server: one binary (REST + device WebSocket hub + SQLite + embedded web UI).
+// SmartFeed cloud server: one binary (REST + device WebSocket hub + SQLite + embedded web UI).
 //
 //	go run ./cmd/server                  # http://localhost:8080
 //	PUBLIC_URL=https://feeder.example.com DATA_DIR=/data ./server

@@ -9,6 +9,7 @@ import dev.petfeeder.app.model.LogRecord
 import dev.petfeeder.app.model.ProtocolJson
 import dev.petfeeder.app.model.ProvisionState
 import dev.petfeeder.app.model.Status
+import dev.petfeeder.app.model.WifiNetwork
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -54,6 +55,9 @@ class CloudTransport(private val cloud: CloudClient, val deviceId: String) : Tra
     override suspend fun events(): List<FeederEvent> = ProtocolJson.decodeFromString(http.get(dev("/events")))
 
     override suspend fun syncTime(epoch: Long) { command("set_time", buildJsonObject { put("epoch", epoch) }) }
+
+    override suspend fun scanWifi(): List<WifiNetwork> =
+        throw IOException("Wi-Fi can only be changed locally (Bluetooth or the home network)")
 
     override fun provisionWifi(ssid: String, pass: String): Flow<ProvisionState> =
         flowOf(ProvisionState("fail", error = "Wi-Fi can only be changed locally (Bluetooth or the setup hotspot)"))

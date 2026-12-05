@@ -4,12 +4,14 @@
 //   ctrl {"op":"begin",size,sha256} → {ok,next_offset}   (same size+sha again = resume / "where are you?")
 //   data [u32 offset LE][bytes]  (write without response)
 //   ctrl notify {ok:true,next_offset} after each 8 KB window; {ok:false,next_offset,error:"gap"} on a gap
-//   ctrl {"op":"end"} → SHA-256 checked on the feeder → {ok:true} → it reboots (rollback if unhealthy)
+//   ctrl {"op":"end","sig":"<base64>"} → SHA-256 + signature checked on the feeder → {ok:true} → it reboots (rollback if unhealthy)
 package dev.petfeeder.app.ota
 
 import dev.petfeeder.app.ble.BleFraming
 import java.io.IOException
 import java.security.MessageDigest
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /** `op` = what the reply answers: begin/end/abort, or window/gap/data for data writes. */
 data class OtaReply(val op: String, val ok: Boolean, val nextOffset: Int, val error: String? = null)
@@ -34,6 +36,8 @@ class BleOta(
     private val image: ByteArray,
     target: String = "firmware",
     version: String? = null,
+    /** Release signature from manifest.json; the feeder refuses the image without a valid one (R5). */
+    private val sig: String = "",
 ) {
     val sha256: String = sha256Hex(image)
     private val size = image.size
@@ -78,7 +82,7 @@ class BleOta(
             offset = at
         }
         onProgress(size, size)
-        val end = link.ctrl("end", """{"op":"end"}""")
+        val end = link.ctrl("end", buildJsonObject { put("op", "end"); put("sig", sig) }.toString())
         if (!end.ok) throw OtaException(end.error ?: "the feeder rejected the image")
     }
 

@@ -2,10 +2,13 @@
 
 #include <LittleFS.h>
 #include <esp_ota_ops.h>
+#include <mbedtls/base64.h>
+#include <mbedtls/pk.h>
 #include <mbedtls/sha256.h>
 #include <time.h>
 
 #include "app_config.h"
+#include "ota_pubkey.h"
 #include "core/app_state.h"
 #include "core/json_codec.h"
 #include "services/gui.h"
@@ -20,7 +23,7 @@ extern "C" bool verifyRollbackLater() { return true; }
 namespace ota {
 
 struct Manifest {
-  String version, fwUrl, fwSha, wwwUrl, wwwSha, notes;
+  String version, fwUrl, fwSha, fwSig, wwwUrl, wwwSha, wwwSig, notes;
   uint32_t fwSize = 0, wwwSize = 0;
 };
 
@@ -36,19 +39,42 @@ static mbedtls_sha256_context s_sha;
 static char s_expectSha[65] = "";
 static size_t s_expectSize = 0, s_written = 0;
 
-int compareSemver(const char* a, const char* b) {
-  unsigned am = 0, an = 0, ap = 0, bm = 0, bn = 0, bp = 0;
-  sscanf(a[0] == 'v' ? a + 1 : a, "%u.%u.%u", &am, &an, &ap);
-  sscanf(b[0] == 'v' ? b + 1 : b, "%u.%u.%u", &bm, &bn, &bp);
-  if (am != bm) return am < bm ? -1 : 1;
-  if (an != bn) return an < bn ? -1 : 1;
-  if (ap != bp) return ap < bp ? -1 : 1;
-  return 0;
-}
+int compareSemver(const char* a, const char* b) { return core::compareSemver(a, b); }
 
 static void toHex(const uint8_t* in, size_t n, char* out) {
   for (size_t i = 0; i < n; i++) sprintf(out + 2 * i, "%02x", in[i]);
   out[2 * n] = 0;
+}
+
+// ECDSA P-256 signature (DER, base64) over the image's SHA-256, made by release.yml or
+// scripts/sign-firmware.sh (plan.md §15 R5). Checked before the new image or web file goes live.
+static bool signatureOk(const uint8_t digest[32], const char* sigB64) {
+  if (!sigB64 || !sigB64[0]) {
+#ifdef ALLOW_UNSIGNED_OTA
+    log_w("unsigned update accepted (ALLOW_UNSIGNED_OTA build)");
+    return true;
+#else
+    log_e("update refused: no signature");
+    return false;
+#endif
+  }
+  if (!OTA_PUBKEY_PEM[0]) {
+    log_e("update refused: no public key compiled in (run scripts/gen-signing-key.sh)");
+    return false;
+  }
+  uint8_t sig[MBEDTLS_PK_SIGNATURE_MAX_SIZE];
+  size_t sigLen = 0;
+  if (mbedtls_base64_decode(sig, sizeof sig, &sigLen, reinterpret_cast<const uint8_t*>(sigB64), strlen(sigB64)) != 0) {
+    log_e("update refused: signature is not base64");
+    return false;
+  }
+  mbedtls_pk_context pk;
+  mbedtls_pk_init(&pk);
+  int rc = mbedtls_pk_parse_public_key(&pk, reinterpret_cast<const uint8_t*>(OTA_PUBKEY_PEM), strlen(OTA_PUBKEY_PEM) + 1);
+  if (rc == 0) rc = mbedtls_pk_verify(&pk, MBEDTLS_MD_SHA256, digest, 32, sig, sigLen);
+  mbedtls_pk_free(&pk);
+  if (rc != 0) log_e("update refused: bad signature (-0x%04x)", -rc);
+  return rc == 0;
 }
 
 static void progress(const char* phase, int pct) {
@@ -87,6 +113,8 @@ static bool fetchManifest(Manifest& m, String& err) {
   m.fwUrl = doc["firmware"]["url"] | "";
   m.fwSha = doc["firmware"]["sha256"] | "";
   m.fwSize = doc["firmware"]["size"] | 0;
+  m.fwSig = doc["firmware"]["sig"] | "";
+  m.wwwSig = doc["www"]["sig"] | "";
   m.wwwUrl = doc["www"]["url"] | "";
   m.wwwSha = doc["www"]["sha256"] | "";
   m.wwwSize = doc["www"]["size"] | 0;
@@ -131,7 +159,9 @@ bool writeBegin(size_t size, const char* sha256Hex, Target target, const char* v
     strlcpy(s_wwwVersion, version ? version : "", sizeof s_wwwVersion);
   } else {
     s_part = esp_ota_get_next_update_partition(nullptr);
-    if (!s_part || esp_ota_begin(s_part, size ? size : OTA_SIZE_UNKNOWN, &s_handle) != ESP_OK) return false;
+    // Erase 4 KB sectors as data arrives (plan.md §15 R3). Passing the size would erase ~1.8 MB here,
+    // which blocks the caller (the NimBLE host during BLE OTA) for seconds.
+    if (!s_part || esp_ota_begin(s_part, OTA_WITH_SEQUENTIAL_WRITES, &s_handle) != ESP_OK) return false;
   }
   mbedtls_sha256_init(&s_sha);
   mbedtls_sha256_starts(&s_sha, 0);
@@ -154,7 +184,7 @@ bool write(const uint8_t* data, size_t len) {
   return true;
 }
 
-bool writeEnd() {
+bool writeEnd(const char* sigB64) {
   if (!s_active) return false;
   s_active = false;
   uint8_t digest[32];
@@ -164,6 +194,7 @@ bool writeEnd() {
   toHex(digest, 32, hex);
   bool shaOk = !s_expectSha[0] || strcasecmp(hex, s_expectSha) == 0;
   if (!shaOk) log_e("SHA-256 mismatch: got %s", hex);
+  shaOk = shaOk && signatureOk(digest, sigB64);  // integrity AND origin (R5)
   if (s_target == Target::Www) {
     s_wwwFile.close();
     if (!shaOk || s_written != s_expectSize) {
@@ -179,7 +210,8 @@ bool writeEnd() {
     }
     return true;
   }
-  if (!shaOk) {
+  if (!shaOk || (s_expectSize && s_written != s_expectSize)) {
+    if (shaOk) log_e("size mismatch: got %u, expected %u", (unsigned)s_written, (unsigned)s_expectSize);
     esp_ota_abort(s_handle);
     return false;
   }
@@ -237,7 +269,7 @@ static bool downloadWww(const Manifest& m) {
   mbedtls_sha256_finish(&sha, digest);
   mbedtls_sha256_free(&sha);
   toHex(digest, 32, hex);
-  if (status != 200 || strcasecmp(hex, m.wwwSha.c_str()) != 0) {
+  if (status != 200 || strcasecmp(hex, m.wwwSha.c_str()) != 0 || !signatureOk(digest, m.wwwSig.c_str())) {
     LittleFS.remove(part);
     return false;
   }
@@ -268,7 +300,7 @@ static void startTask(void* p) {
     ok = writeBegin(m.fwSize, m.fwSha.c_str());
     if (ok) {
       int status = https::download(m.fwUrl, [](const uint8_t* d, size_t n) { return write(d, n); });
-      ok = status == 200 && writeEnd();
+      ok = status == 200 && writeEnd(m.fwSig.c_str());
       if (!ok) {
         writeAbort();
         err = "firmware download/verify failed";

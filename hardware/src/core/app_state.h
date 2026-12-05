@@ -6,6 +6,7 @@
 //  - logQueue: raw sensor records -> TaskStorage
 #include <Arduino.h>
 #include <functional>
+#include <feeder_core.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include <freertos/semphr.h>
@@ -35,19 +36,7 @@ struct AppEvent {
   int32_t code;       // e.g. fault reason / reset reason / mode
 };
 
-// Raw log record: exactly 16 bytes on flash (plan.md §6.4)
-enum class RecordType : uint8_t { Sample = 0, Feed = 1, Event = 2 };
-enum RecordFlags : uint8_t { REC_UNSYNCED = 1 << 0, REC_ECO = 1 << 1, REC_ESTIMATED = 1 << 2 };
-struct __attribute__((packed)) LogRecord {
-  uint32_t ts;
-  int32_t bowl_mg;
-  uint16_t hopper_mm;
-  uint16_t vbat_mv;
-  uint8_t type;
-  uint8_t flags;
-  uint16_t crc16;
-};
-static_assert(sizeof(LogRecord) == 16, "LogRecord must be 16 bytes");
+// LogRecord (16 bytes on flash) lives in lib/feeder_core so the native tests can use it.
 
 struct Status {
   float bowlG = 0;

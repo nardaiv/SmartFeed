@@ -82,10 +82,16 @@ void startNtp() {
   // SNTP re-syncs automatically (default interval 1 h; plan says 6 h is enough).
 }
 
-void setFromClient(uint32_t epoch, const char* source) {
-  if (s_synced && labs(static_cast<long>(epoch) - static_cast<long>(time(nullptr))) < 5) return;
+// A phone or browser may set the clock (plan.md §15 R2), but it may not wind a synced clock (NTP, RTC or
+// an earlier client) by more than a day: that would silently move every feeding time.
+bool setFromClient(uint32_t epoch, const char* source) {
+  if (epoch < PLAUSIBLE_EPOCH) return false;
+  long diff = labs(static_cast<long>(epoch) - static_cast<long>(time(nullptr)));
+  if (s_synced && diff > 86400L) return false;
+  if (s_synced && diff < 5) return true;
   setSystemTime(epoch);
   markSynced(epoch, source);
+  return true;
 }
 
 bool synced() { return s_synced; }

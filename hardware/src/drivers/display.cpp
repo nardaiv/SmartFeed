@@ -76,7 +76,7 @@ void render(Screen screen, const Status& s) {
       u8g2.drawStr(0, 24, buf);
       snprintf(buf, sizeof buf, "IP: %s", s.ip[0] ? s.ip : "-");
       u8g2.drawStr(0, 36, buf);
-      u8g2.drawStr(0, 48, "petfeeder.local");
+      u8g2.drawStr(0, 48, "smartfeed.local");
       snprintf(buf, sizeof buf, "Cloud: %s", app::toString(s.cloud));
       u8g2.drawStr(0, 60, buf);
       break;

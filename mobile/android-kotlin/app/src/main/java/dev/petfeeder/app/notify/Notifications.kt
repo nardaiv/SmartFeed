@@ -45,7 +45,7 @@ object Notifications {
         ) return
         val n = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_feeder)
-            .setContentTitle("Pet feeder")
+            .setContentTitle("SmartFeed")
             .setContentText(text)
             .setAutoCancel(true)
             .setPriority(if (channel == ALERTS) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_LOW)

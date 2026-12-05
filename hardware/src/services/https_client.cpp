@@ -38,7 +38,7 @@ static int perform(const String& url, esp_http_client_method_t method, const Str
   c.buffer_size = 4096;
   c.buffer_size_tx = 2048;
   c.max_redirection_count = 5;
-  c.user_agent = "petfeeder-firmware/" FW_VERSION;
+  c.user_agent = "smartfeed-firmware/" FW_VERSION;
 
   esp_http_client_handle_t client = esp_http_client_init(&c);
   if (!client) return -1;

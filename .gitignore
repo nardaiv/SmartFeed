@@ -22,3 +22,7 @@ backend/internal/web/dist/*
 *.log
 .vscode/
 .idea/
+
+# Firmware signing keys (plan.md §15 R5): the private key must never be committed
+*.pem
+*.key

@@ -10,6 +10,8 @@ import dev.petfeeder.app.model.LogRecord
 import dev.petfeeder.app.model.ProtocolJson
 import dev.petfeeder.app.model.ProvisionState
 import dev.petfeeder.app.model.Status
+import dev.petfeeder.app.model.WifiNetwork
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -79,6 +81,27 @@ class LanTransport(
 
     override suspend fun syncTime(epoch: Long) {
         post("/api/time", buildJsonObject { put("epoch", epoch) }.toString())
+    }
+
+    /** GET /api/wifi/scan works without the PIN (setup needs it); 202 while the feeder is still scanning. */
+    override suspend fun scanWifi(): List<WifiNetwork> {
+        repeat(20) {
+            val body = get("/api/wifi/scan")
+            val el = ProtocolJson.parseToJsonElement(body)
+            if (el is kotlinx.serialization.json.JsonArray) {
+                return ProtocolJson.decodeFromJsonElement(ListSerializer(WifiNetwork.serializer()), el)
+                    .filter { it.ssid.isNotBlank() }.distinctBy { it.ssid }.sortedByDescending { it.rssi }
+            }
+            delay(700)
+        }
+        throw IOException("the feeder's Wi-Fi scan timed out")
+    }
+
+    /** Sets, changes or ("") removes the LAN PIN. Every session ends, so this logs in again with the new PIN. */
+    suspend fun setPin(pin: String) {
+        post("/api/auth/pin", buildJsonObject { put("pin", pin) }.toString())
+        token = null
+        if (pin.isNotEmpty()) auth(pin)
     }
 
     override fun provisionWifi(ssid: String, pass: String): Flow<ProvisionState> = flow {

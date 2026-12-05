@@ -10,6 +10,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import java.time.Instant
 import java.time.ZoneOffset
 import kotlin.math.floor
+import kotlin.math.roundToInt
 
 @Serializable
 data class Meal(val start: Long, val end: Long, val eatenG: Double, val durationMin: Double)
@@ -18,6 +19,19 @@ data class Meal(val start: Long, val end: Long, val eatenG: Double, val duration
 data class DaySummary(val day: String, val dispensedG: Double, val eatenG: Double, val meals: Int, val leftoverG: Double)
 
 enum class Appetite { LOW, HIGH }
+
+/** Totals and averages over the days shown on the statistics page. Averages leave out today (still running). */
+data class PeriodStats(
+    val days: Int,
+    val totalDispensedG: Double,
+    val totalEatenG: Double,
+    val avgEatenG: Double,        // per full day
+    val avgMeals: Double,         // per full day
+    val avgLeftoverG: Double,     // end-of-day bowl weight
+    val eatenPct: Int?,           // eaten / dispensed over the period; null when nothing was dispensed
+    val todayEatenG: Double,
+    val todayVsAvgPct: Int?,      // today so far vs. the daily average; null without a baseline
+)
 
 object Analytics {
     const val MIN_DROP_G = 2.0
@@ -95,6 +109,35 @@ object Analytics {
             today > median * 1.3 -> Appetite.HIGH
             else -> null
         }
+    }
+
+    /** Statistics-page numbers (app only; the web page shows the raw days). Null when there are no days. */
+    fun periodStats(days: List<DaySummary>): PeriodStats? {
+        if (days.isEmpty()) return null
+        val full = if (days.size > 1) days.dropLast(1) else days
+        val dispensed = days.sumOf { it.dispensedG }
+        val eaten = days.sumOf { it.eatenG }
+        val avgEaten = full.sumOf { it.eatenG } / full.size
+        val today = days.last().eatenG
+        return PeriodStats(
+            days = days.size,
+            totalDispensedG = round1(dispensed),
+            totalEatenG = round1(eaten),
+            avgEatenG = round1(avgEaten),
+            avgMeals = round1(full.sumOf { it.meals }.toDouble() / full.size),
+            avgLeftoverG = round1(full.sumOf { it.leftoverG } / full.size),
+            eatenPct = if (dispensed > 0) (eaten / dispensed * 100).roundToInt() else null,
+            todayEatenG = today,
+            todayVsAvgPct = if (days.size > 1 && avgEaten > 0) ((today - avgEaten) / avgEaten * 100).roundToInt() else null,
+        )
+    }
+
+    /** How many meals started in each local hour (0–23): when the pet usually eats. */
+    fun mealHours(meals: List<Meal>, tzOffsetMin: Int = 7 * 60): List<Int> {
+        val zone = ZoneOffset.ofTotalSeconds(tzOffsetMin * 60)
+        val counts = IntArray(24)
+        for (m in meals) counts[Instant.ofEpochSecond(m.start).atOffset(zone).hour]++
+        return counts.toList()
     }
 
     /** Same rounding as JavaScript's Math.round(x * 10) / 10 (half rounds up, also for negatives). */

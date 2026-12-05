@@ -1,5 +1,7 @@
 package dev.petfeeder.app.ui
 
+import kotlinx.serialization.json.JsonObject
+import dev.petfeeder.app.model.WifiNetwork
 import android.app.Application
 import android.bluetooth.BluetoothDevice
 import androidx.lifecycle.AndroidViewModel
@@ -8,6 +10,7 @@ import dev.petfeeder.app.BuildConfig
 import dev.petfeeder.app.ble.GattClient
 import dev.petfeeder.app.cloud.CloudClient
 import dev.petfeeder.app.cloud.CloudDevice
+import dev.petfeeder.app.cloud.GoogleSignIn
 import dev.petfeeder.app.ota.BleOta
 import dev.petfeeder.app.ota.OtaService
 import dev.petfeeder.app.push.Fcm
@@ -15,6 +18,7 @@ import dev.petfeeder.app.transport.CloudTransport
 import dev.petfeeder.app.update.FirmwareDownloader
 import java.security.SecureRandom
 import dev.petfeeder.app.core.Analytics
+import dev.petfeeder.app.core.PeriodStats
 import dev.petfeeder.app.core.Appetite
 import dev.petfeeder.app.core.compareSemver
 import dev.petfeeder.app.core.DaySummary
@@ -37,6 +41,8 @@ import dev.petfeeder.app.transport.Transport
 import dev.petfeeder.app.update.GhRelease
 import dev.petfeeder.app.update.GitHubReleases
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -46,9 +52,16 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
 
 data class HistoryState(
     val loading: Boolean = false,
+    val rangeDays: Int = 7,
+    val stats: PeriodStats? = null,
+    val mealHours: List<Int> = List(24) { 0 },
+    val mealCount: Int = 0,
     val days: List<DaySummary> = emptyList(),
     val meals: List<Meal> = emptyList(),
     val daysUntilEmpty: Double? = null,
@@ -74,6 +87,8 @@ data class CloudUi(
 
 data class UiState(
     val connecting: Boolean = false,
+    /** BLE link dropped; the app is trying to get it back (plan.md §15 R7). */
+    val reconnecting: Boolean = false,
     val transportKind: Transport.Kind? = null,
     val info: Info? = null,
     val status: Status? = null,
@@ -107,6 +122,7 @@ class FeederViewModel(app: Application) : AndroidViewModel(app) {
 
     private var transport: Transport? = null
     private var liveJob: Job? = null
+    private var bleWatchJob: Job? = null
 
     private fun say(msg: String?) = _ui.update { it.copy(message = msg) }
     fun clearMessage() = say(null)
@@ -140,6 +156,7 @@ class FeederViewModel(app: Application) : AndroidViewModel(app) {
                 if (!info.timeSynced) runCatching { t.syncTime() }
                 _ui.update { it.copy(transportKind = t.kind, info = info, connecting = false) }
                 startLive(t)
+                if (t is BleTransport) watchBle(t)
                 refresh()
                 checkUpdate(info)
             } finally {
@@ -166,7 +183,26 @@ class FeederViewModel(app: Application) : AndroidViewModel(app) {
 
     fun cloudLogin(url: String, email: String, password: String, signup: Boolean) = cloudSafe {
         val c = CloudClient(LanTransport.defaultClient, url.trim())
-        val token = c.login(email.trim(), password, signup)
+        finishLogin(c, c.login(email.trim(), password, signup))
+    }
+
+    /**
+     * Google sign-in. The app only offers it when this build has a Google *Web* client ID, and only against a server
+     * that reports the same ID (a server from another Google project would reject our tokens). [getIdToken] shows the
+     * Google sheet; it throws [GoogleSignIn.Cancelled] when the user backs out.
+     */
+    fun cloudGoogleLogin(url: String, getIdToken: suspend (webClientId: String) -> String) = cloudSafe {
+        val appId = BuildConfig.GOOGLE_WEB_CLIENT_ID
+        if (appId.isBlank()) return@cloudSafe say("Google sign-in isn't set up in this copy of the app. Use email and password.")
+        val c = CloudClient(LanTransport.defaultClient, url.trim())
+        val serverId = c.publicConfig().googleClientId
+        if (serverId.isBlank()) return@cloudSafe say("This server doesn't offer Google sign-in. Use email and password.")
+        if (serverId != appId) return@cloudSafe say("This server uses a different Google project than the app, so use email and password.")
+        val idToken = try { getIdToken(appId) } catch (_: GoogleSignIn.Cancelled) { return@cloudSafe }
+        finishLogin(c, c.googleLogin(idToken))
+    }
+
+    private suspend fun finishLogin(c: CloudClient, token: String) {
         cloudClient = c
         prefs.setCloud(c.serverUrl, token)
         _cloud.update { it.copy(url = c.serverUrl, loggedIn = true) }
@@ -206,7 +242,7 @@ class FeederViewModel(app: Application) : AndroidViewModel(app) {
      * to it in the ntfy app (works with self-hosted ntfy too). FCM needs the Firebase project (devlog #40).
      */
     fun enableNtfyAlerts() = cloudSafe { c ->
-        val topic = prefs.ntfyTopic() ?: ("petfeeder-" + ByteArray(9).also { SecureRandom().nextBytes(it) }
+        val topic = prefs.ntfyTopic() ?: ("smartfeed-" + ByteArray(9).also { SecureRandom().nextBytes(it) }
             .joinToString("") { "%02x".format(it) }).also { prefs.setNtfyTopic(it) }
         c.addPushTarget("ntfy", topic)
         _cloud.update { it.copy(ntfyTopic = topic) }
@@ -231,7 +267,38 @@ class FeederViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * When the BLE link drops, reconnect after 1, 2, 4, 8, 15, 15, 15 s (about a minute in all), then give up
+     * with "out of range". Without this the UI stayed "connected" while every action failed (R7).
+     */
+    private fun watchBle(t: BleTransport) {
+        bleWatchJob?.cancel()
+        bleWatchJob = viewModelScope.launch {
+            t.gatt.connected.first { !it }
+            val device = t.gatt.device
+            liveJob?.cancel()
+            t.close()
+            if (transport === t) transport = null
+            _ui.update { it.copy(reconnecting = true) }
+            for (wait in listOf(1L, 2, 4, 8, 15, 15, 15)) {
+                delay(wait * 1000)
+                val fresh = runCatching { BleTransport.open(GattClient(getApplication(), device)) }.getOrNull() ?: continue
+                transport = fresh
+                _ui.update { it.copy(reconnecting = false, message = "Reconnected") }
+                startLive(fresh)
+                refresh()
+                watchBle(fresh)
+                return@launch
+            }
+            bleWatchJob = null
+            disconnect()
+            say("Feeder out of range. Move closer and connect again.")
+        }
+    }
+
     fun disconnect() {
+        bleWatchJob?.cancel()
+        bleWatchJob = null
         liveJob?.cancel()
         transport?.close()
         transport = null
@@ -286,19 +353,84 @@ class FeederViewModel(app: Application) : AndroidViewModel(app) {
 
     fun provisionWifi(ssid: String, pass: String): Flow<ProvisionState>? = transport?.provisionWifi(ssid, pass)
 
+    // ---- feeder settings page (DeviceSettingsScreen) ----
+
+    /** Networks the feeder can see. Throws (the screen shows the message). */
+    suspend fun scanWifi(): List<WifiNetwork> = (transport ?: error("not connected")).scanWifi()
+
+    /** One partial set_config with every edited section, then re-read so the page shows what the feeder kept. */
+    fun saveDeviceSettings(partial: JsonObject) = launchSafe {
+        val t = transport ?: return@launchSafe
+        t.setConfig(partial)
+        _ui.update { it.copy(config = t.getConfig()) }
+        say("Feeder settings saved")
+    }
+
+    /** Put a known weight on the empty bowl's scale, then call this (firmware `calibrate{known_g}`). */
+    fun calibrate(knownG: Double) = launchSafe {
+        transport?.command("calibrate", buildJsonObject { put("known_g", knownG) })
+        _ui.update { it.copy(config = transport?.getConfig() ?: it.config) }
+        say("Scale calibrated with $knownG g")
+    }
+
+    /** Sets, changes or ("") removes the LAN PIN: over the home network or over Bluetooth, never from the cloud. */
+    fun setPin(pin: String) = launchSafe {
+        when (val t = transport) {
+            is LanTransport -> { t.setPin(pin); prefs.setToken(t.token) }
+            is BleTransport -> t.command("set_pin", buildJsonObject { put("pin", pin) })
+            is DemoTransport -> {}
+            else -> return@launchSafe say("The PIN can only be changed at home (Wi-Fi or Bluetooth)")
+        }
+        refreshInfo()
+        say(if (pin.isEmpty()) "PIN removed: anyone on your Wi-Fi can control the feeder" else "PIN set")
+    }
+
+    fun refreshInfo() = launchSafe {
+        val t = transport ?: return@launchSafe
+        _ui.update { it.copy(info = t.info()) }
+    }
+
+    fun reboot() = launchSafe {
+        transport?.command("reboot")
+        say("The feeder is restarting")
+    }
+
+    fun switchToEco() = launchSafe {
+        transport?.command("set_mode", buildJsonObject { put("mode", "eco") })
+        say("ECO on: Wi-Fi and Bluetooth turn off. Press the feeder's button for 3 s to come back.")
+    }
+
+    fun factoryReset() = launchSafe {
+        transport?.command("factory_reset", buildJsonObject { put("confirm", true) })
+        disconnect()
+        say("Factory reset: the feeder restarts in setup mode")
+    }
+
+    /** Optional LAN PIN, sent over Bluetooth before Wi-Fi provisioning (plan.md §15 R6). Throws with the feeder's reason. */
+    suspend fun setPinOverBle(pin: String) {
+        val t = transport ?: error("not connected")
+        val ack = t.command("set_pin", buildJsonObject { put("pin", pin) })
+        if (ack["ok"]?.jsonPrimitive?.booleanOrNull == false) error(ack["error"]?.jsonPrimitive?.contentOrNull ?: "PIN refused")
+    }
+
     fun loadHistory(days: Int = 7) = launchSafe {
         val t = transport ?: return@launchSafe
-        _ui.update { it.copy(history = it.history.copy(loading = true)) }
+        _ui.update { it.copy(history = it.history.copy(loading = true, rangeDays = days)) }
         try {
             val to = System.currentTimeMillis() / 1000 + 1
             val records = t.logs(to - days * 86400L, to)  // one request for the whole range
             val events = _ui.value.events
             val summaries = Analytics.dailySummaries(records, events)
             val emptyMm = _ui.value.config?.hopper?.emptyMm ?: 250
+            val allMeals = Analytics.detectMeals(records)
             _ui.update {
                 it.copy(history = HistoryState(
+                    rangeDays = days,
                     days = summaries,
-                    meals = Analytics.detectMeals(records).takeLast(20).reversed(),
+                    stats = Analytics.periodStats(summaries),
+                    mealHours = Analytics.mealHours(allMeals),
+                    mealCount = allMeals.size,
+                    meals = allMeals.takeLast(20).reversed(),
                     daysUntilEmpty = Analytics.daysUntilEmpty(records, emptyMm),
                     appetite = Analytics.appetiteAlert(summaries),
                     approximate = records.any { r -> r.unsynced },
@@ -346,11 +478,11 @@ class FeederViewModel(app: Application) : AndroidViewModel(app) {
             if (www != null && compareSemver(info.www, manifest.version) < 0) {
                 val page = dl.download(www)
                 set(OtaUi("send-www"))
-                BleOta(t.otaLink(), page, "www", manifest.version).run { done, total -> set(OtaUi("send-www", (done * 100L / total).toInt())) }
+                BleOta(t.otaLink(), page, "www", manifest.version, www.sig).run { done, total -> set(OtaUi("send-www", (done * 100L / total).toInt())) }
             }
             val image = dl.download(manifest.firmware)
             set(OtaUi("send"))
-            BleOta(t.otaLink(), image).run { done, total -> set(OtaUi("send", (done * 100L / total).toInt())) }
+            BleOta(t.otaLink(), image, sig = manifest.firmware.sig).run { done, total -> set(OtaUi("send", (done * 100L / total).toInt())) }
             set(OtaUi("done", 100))
             say("Firmware sent; the feeder checks it and restarts")
         } catch (e: Exception) {

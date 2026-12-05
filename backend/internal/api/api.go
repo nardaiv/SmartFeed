@@ -37,11 +37,19 @@ type Server struct {
 	notify *notify.Notifier
 	limit  *rateLimiter
 	static http.Handler
+	google auth.GoogleVerifier // nil when GOOGLE_CLIENT_ID is not set
 }
 
 func New(cfg config.Config, s *store.Store, h *hub.Hub, n *notify.Notifier, static http.Handler) *Server {
-	return &Server{cfg: cfg, store: s, hub: h, notify: n, limit: newRateLimiter(10, time.Minute), static: static}
+	srv := &Server{cfg: cfg, store: s, hub: h, notify: n, limit: newRateLimiter(10, time.Minute), static: static}
+	if cfg.GoogleClientID != "" {
+		srv.google = auth.NewGoogleVerifier(cfg.GoogleClientID)
+	}
+	return srv
 }
+
+// SetGoogleVerifier replaces the Google token verifier (tests inject a fake).
+func (s *Server) SetGoogleVerifier(v auth.GoogleVerifier) { s.google = v }
 
 func (s *Server) Routes() http.Handler {
 	mux := http.NewServeMux()
@@ -50,7 +58,9 @@ func (s *Server) Routes() http.Handler {
 	// Accounts
 	mux.HandleFunc("POST /api/v1/auth/signup", s.limited(s.signup))
 	mux.HandleFunc("POST /api/v1/auth/login", s.limited(s.login))
+	mux.HandleFunc("POST /api/v1/auth/google", s.limited(s.googleLogin))
 	mux.HandleFunc("POST /api/v1/auth/logout", s.logout)
+	mux.HandleFunc("GET /api/v1/config", s.publicConfig)
 	mux.HandleFunc("GET /api/v1/me", s.user(s.me))
 
 	// Devices (client side)
@@ -131,11 +141,29 @@ func readJSON(r *http.Request, v any) error {
 	return json.NewDecoder(http.MaxBytesReader(nil, r.Body, 1<<20)).Decode(v)
 }
 
+// clientIP is the address rate limits are keyed on (plan.md §15 R4). Forwarding headers are believed
+// only when the TCP peer is a proxy we run (Caddy or cloudflared on the Docker network, or localhost);
+// anyone else's X-Forwarded-For is ignored. Of that header only the LAST entry counts: earlier entries
+// can be typed by the client, the last one was added by the proxy nearest to us (Caddy replaces the
+// header with the peer address; Cloudflare appends the real client to whatever the client sent).
+// CF-Connecting-IP is deliberately not used: Caddy passes it through untouched, so it can be forged.
 func clientIP(r *http.Request) string {
-	if xf := r.Header.Get("X-Forwarded-For"); xf != "" { // set by Caddy / Cloudflare Tunnel
-		return strings.TrimSpace(strings.Split(xf, ",")[0])
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
 	}
-	host, _, _ := net.SplitHostPort(r.RemoteAddr)
+	peer := net.ParseIP(host)
+	if peer == nil || !(peer.IsLoopback() || peer.IsPrivate()) {
+		return host
+	}
+	xf := r.Header.Values("X-Forwarded-For")
+	if len(xf) == 0 {
+		return host
+	}
+	parts := strings.Split(xf[len(xf)-1], ",")
+	if ip := net.ParseIP(strings.TrimSpace(parts[len(parts)-1])); ip != nil {
+		return ip.String()
+	}
 	return host
 }
 
@@ -185,6 +213,74 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		writeErr(w, http.StatusUnauthorized, "wrong email or password")
 		return
+	}
+	s.startSession(w, r, u.ID)
+}
+
+// publicConfig tells clients what this server offers, so the web page and the app only show
+// "Sign in with Google" when the server can verify it. The client ID is public by design.
+func (s *Server) publicConfig(w http.ResponseWriter, _ *http.Request) {
+	id := ""
+	if s.google != nil {
+		id = s.cfg.GoogleClientID
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"googleClientId": id, "signupEnabled": s.cfg.SignupEnabled})
+}
+
+// googleLogin: the client sends the Google ID token; we verify it and open the same session that
+// email/password login does. Existing accounts are matched by Google ID first, then linked by a
+// *verified* email, otherwise a new Google-only account is created (if sign-ups are open).
+func (s *Server) googleLogin(w http.ResponseWriter, r *http.Request) {
+	if s.google == nil {
+		writeErr(w, http.StatusNotFound, "google sign-in is not enabled on this server")
+		return
+	}
+	var body struct {
+		IDToken string `json:"id_token"`
+	}
+	if readJSON(r, &body) != nil || body.IDToken == "" {
+		writeErr(w, http.StatusBadRequest, "id_token required")
+		return
+	}
+	id, err := s.google.Verify(r.Context(), body.IDToken)
+	if err != nil || !id.EmailVerified {
+		writeErr(w, http.StatusUnauthorized, "google sign-in failed")
+		return
+	}
+	ctx := r.Context()
+	u, err := s.store.UserByGoogleSub(ctx, id.Sub)
+	switch {
+	case err == nil:
+		// returning Google user
+	case !errors.Is(err, store.ErrNotFound):
+		writeErr(w, http.StatusInternalServerError, "lookup failed")
+		return
+	default:
+		u, err = s.store.UserByEmail(ctx, id.Email)
+		switch {
+		case err == nil && u.GoogleSub != "" && u.GoogleSub != id.Sub:
+			writeErr(w, http.StatusConflict, "this email is linked to a different Google account")
+			return
+		case err == nil: // same person, verified email: link the accounts
+			if err := s.store.LinkGoogle(ctx, u.ID, id.Sub); err != nil {
+				writeErr(w, http.StatusInternalServerError, "link failed")
+				return
+			}
+		case errors.Is(err, store.ErrNotFound):
+			if !s.cfg.SignupEnabled {
+				writeErr(w, http.StatusForbidden, "sign-ups are closed on this server")
+				return
+			}
+			uid, err := s.store.CreateGoogleUser(ctx, id.Email, id.Sub)
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, "could not create account")
+				return
+			}
+			u.ID = uid
+		default:
+			writeErr(w, http.StatusInternalServerError, "lookup failed")
+			return
+		}
 	}
 	s.startSession(w, r, u.ID)
 }

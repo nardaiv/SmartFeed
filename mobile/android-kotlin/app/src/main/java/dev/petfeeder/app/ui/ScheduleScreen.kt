@@ -1,5 +1,6 @@
 package dev.petfeeder.app.ui
 
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -28,10 +29,12 @@ private val timeRe = Regex("""^([01]\d|2[0-3]):[0-5]\d$""")
 fun ScheduleScreen(vm: FeederViewModel, ui: UiState, modifier: Modifier) {
     val slots = remember(ui.config) { mutableStateListOf<ScheduleSlot>().apply { addAll(ui.config?.schedule.orEmpty()) } }
     val valid = slots.all { timeRe.matches(it.time) && it.grams in 1.0..200.0 }
-    Column(modifier.padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Feeding schedule", style = MaterialTheme.typography.headlineSmall)
         Text("Runs on the feeder's own clock, even with Wi-Fi and Bluetooth off (ECO).", style = MaterialTheme.typography.bodySmall)
+        if (slots.isEmpty()) SmartCard(Modifier.fillMaxWidth()) { Caption("No feeding times yet. Add one below.") }
         slots.forEachIndexed { i, s ->
+          SmartCard(Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(s.time, { slots[i] = s.copy(time = it) }, label = { Text("Time") }, singleLine = true,
                     isError = !timeRe.matches(s.time), modifier = Modifier.width(100.dp))
@@ -41,6 +44,7 @@ fun ScheduleScreen(vm: FeederViewModel, ui: UiState, modifier: Modifier) {
                 Switch(s.enabled, { slots[i] = s.copy(enabled = it) })
                 TextButton(onClick = { slots.removeAt(i) }) { Text("Remove") }
             }
+          }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = {
