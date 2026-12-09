@@ -2,6 +2,7 @@
 import { useState } from "react";
 import type { Transport } from "../lib/transport";
 import type { useFeeder } from "../lib/useFeeder";
+import { LiveSensors } from "../components/LiveSensors";
 
 export function Dashboard({ transport, live }: { transport: Transport; live: ReturnType<typeof useFeeder> }) {
   const [grams, setGrams] = useState(20);
@@ -27,14 +28,14 @@ export function Dashboard({ transport, live }: { transport: Transport; live: Ret
 
   return (
     <>
-      <section className="card grid2">
+      <section className="card grid2 stats">
         <Stat label="Bowl" value={`${s.bowl_g.toFixed(0)} g`} />
         <Stat label="Hopper" value={`${s.hopper_pct}%`} warn={s.hopper_pct < 15} />
         <Stat label="Feeder" value={s.feeder} warn={s.feeder === "fault"} />
         <Stat label="Next meal" value={next ? `${next.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · ${s.next_feed!.grams} g` : "—"} />
       </section>
 
-      <section className="card">
+      <section className="card feed">
         <h2>Instant feed</h2>
         <label className="row">
           <input type="range" min={5} max={100} step={5} value={grams} onChange={(e) => setGrams(+e.target.value)} />
@@ -46,7 +47,9 @@ export function Dashboard({ transport, live }: { transport: Transport; live: Ret
         {msg && <p className="muted">{msg}</p>}
       </section>
 
-      <section className="card">
+      <LiveSensors status={s} updatedAt={live.updatedAt} />
+
+      <section className="card activity">
         <h2>Recent activity</h2>
         <ul className="events">
           {live.events.slice(0, 6).map((e, i) => (
@@ -56,9 +59,8 @@ export function Dashboard({ transport, live }: { transport: Transport; live: Ret
         </ul>
       </section>
 
-      <p className="muted small">
+      <p className="muted small statusline">
         Wi-Fi {s.wifi} {s.rssi ? `(${s.rssi} dBm)` : ""} · BLE {s.ble} · Cloud {s.cloud}
-        {s.vbat_mv > 2500 ? ` · Battery ${(s.vbat_mv / 1000).toFixed(2)} V` : ""}
       </p>
     </>
   );

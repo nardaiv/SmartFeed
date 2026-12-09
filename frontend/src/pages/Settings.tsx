@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { compareSemver, latestRelease, type ReleaseInfo } from "../lib/github";
 import { enablePush, pushSupported } from "../lib/push";
 import { localFetch, setToken, type Transport } from "../lib/transport";
-import type { Info } from "../lib/types";
+import type { Config, Info } from "../lib/types";
 
 export function Settings({ transport, info, ota, onInfoChange }: {
   transport: Transport; info: Info | null; ota: { phase: string; pct?: number } | null; onInfoChange?: () => void;
@@ -16,6 +16,7 @@ export function Settings({ transport, info, ota, onInfoChange }: {
   const [cloudUrl, setCloudUrl] = useState(info?.cloud.url ?? "");
   const [code, setCode] = useState("");
   const [pin, setPin] = useState("");
+  const [battery, setBattery] = useState<boolean | null>(null);   // config power.battery; null = not loaded yet
 
   const savePin = async (value: string) => {
     const res = await localFetch("/api/auth/pin", {
@@ -37,6 +38,7 @@ export function Settings({ transport, info, ota, onInfoChange }: {
   useEffect(() => {
     if (!info) return;
     setCloudUrl(info.cloud.url);
+    transport.getConfig().then((c) => setBattery(!!c.power.battery)).catch(() => {});
     latestRelease(info.ota_repo).then(setRelease).catch((e) => setRelErr(String(e)));
   }, [info]);
 
@@ -49,6 +51,17 @@ export function Settings({ transport, info, ota, onInfoChange }: {
       setMsg(ack.ok ? `${cmd}: ok` : `${cmd}: ${ack.error}`);
     } catch (e) {
       setMsg(String(e));
+    }
+  };
+
+  const saveBattery = async (on: boolean) => {
+    setBattery(on);
+    try {
+      await transport.putConfig({ power: { battery: on } } as unknown as Partial<Config>);
+      setMsg(on ? "Battery readings on" : "Battery readings off: the app will say there is no battery");
+    } catch (e) {
+      setBattery(!on);
+      setMsg(`Battery setting: ${e}`);
     }
   };
 
@@ -81,6 +94,15 @@ export function Settings({ transport, info, ota, onInfoChange }: {
             Enter ECO mode
           </button>
         </div>
+      </section>
+
+      <section className="card">
+        <h2>Power</h2>
+        <label className="row">
+          <input type="checkbox" checked={!!battery} disabled={battery === null} onChange={(e) => saveBattery(e.target.checked)} />
+          <span>The feeder runs on a battery</span>
+        </label>
+        <p className="muted small">Off when it is powered from USB or an adapter: the feeder then skips the battery reading and the apps say "No battery" instead of showing a number.</p>
       </section>
 
       <section className="card">

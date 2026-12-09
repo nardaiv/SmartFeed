@@ -1,9 +1,14 @@
 package dev.petfeeder.app.ui
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import dev.petfeeder.app.discovery.LocalNameDns
 import kotlinx.serialization.json.JsonObject
 import dev.petfeeder.app.model.WifiNetwork
 import android.app.Application
 import android.bluetooth.BluetoothDevice
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.petfeeder.app.BuildConfig
@@ -92,6 +97,8 @@ data class UiState(
     val transportKind: Transport.Kind? = null,
     val info: Info? = null,
     val status: Status? = null,
+    /** SystemClock.elapsedRealtime() when [status] last arrived, for the "Live / updated Ns ago" label. */
+    val statusAt: Long = 0,
     val config: Config? = null,
     val events: List<FeederEvent> = emptyList(),
     val history: HistoryState = HistoryState(),
@@ -139,7 +146,18 @@ class FeederViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- connecting ----
 
-    fun connectLan(baseUrl: String) = connect { LanTransport(baseUrl, prefs.token()).also { prefs.setLan(baseUrl) } }
+    fun connectLan(baseUrl: String) = connect {
+        val url = baseUrl.toHttpUrlOrNull() ?: throw IllegalArgumentException("Enter an address like http://smartfeed.local")
+        // A feeder picked from the search list comes as an IP; keep its name instead when that points to it.
+        val best = withContext(Dispatchers.IO) { LocalNameDns.shared.preferName(url) }.toString().trimEnd('/')
+        LanTransport(best, prefs.token()).also { it.info(); prefs.setLan(best); rememberAddress(it, best) }
+    }
+
+    /** Saves where a `.local` feeder is right now, as a fallback for when the name lookup fails. */
+    private suspend fun rememberAddress(lan: LanTransport, baseUrl: String) {
+        val url = baseUrl.toHttpUrlOrNull() ?: return
+        runCatching { LocalNameDns.shared.remember(url, lan.status().ip, lan.info().deviceId) }
+    }
     fun connectBle(device: BluetoothDevice) = connect { BleTransport.open(GattClient(getApplication(), device)) }
     fun connectDemo() = connect { DemoTransport() }
     fun connectCloud(deviceId: String) = connect { CloudTransport(cloudClient!!, deviceId) }
@@ -253,7 +271,7 @@ class FeederViewModel(app: Application) : AndroidViewModel(app) {
         liveJob = viewModelScope.launch {
             t.live().collect { live ->
                 when (live) {
-                    is Live.StatusUpdate -> _ui.update { it.copy(status = live.status) }
+                    is Live.StatusUpdate -> _ui.update { it.copy(status = live.status, statusAt = SystemClock.elapsedRealtime()) }
                     is Live.Event -> {
                         _ui.update { it.copy(events = (listOf(live.event) + it.events).take(50)) }
                         // Instant local notifications while connected (BLE or LAN), no server involved.
@@ -310,7 +328,7 @@ class FeederViewModel(app: Application) : AndroidViewModel(app) {
         val status = t.status()
         val config = t.getConfig()
         val events = runCatching { t.events() }.getOrDefault(emptyList()).sortedByDescending { it.ts }
-        _ui.update { it.copy(status = status, config = config, events = events.ifEmpty { it.events }) }
+        _ui.update { it.copy(status = status, statusAt = SystemClock.elapsedRealtime(), config = config, events = events.ifEmpty { it.events }) }
     }
 
     // ---- PIN ----

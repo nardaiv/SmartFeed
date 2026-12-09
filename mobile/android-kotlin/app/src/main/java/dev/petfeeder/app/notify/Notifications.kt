@@ -44,7 +44,7 @@ object Notifications {
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return
         val n = NotificationCompat.Builder(context, channel)
-            .setSmallIcon(R.drawable.ic_feeder)
+            .setSmallIcon(R.drawable.ic_logo)
             .setContentTitle("SmartFeed")
             .setContentText(text)
             .setAutoCancel(true)

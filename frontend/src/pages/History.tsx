@@ -30,7 +30,7 @@ export function History({ transport, events }: { transport: Transport; events: F
 
   return (
     <>
-      <section className="card">
+      <section className="card chart">
         <h2>Eaten per day</h2>
         <Bars data={days.map((d) => ({ label: d.day.slice(5), value: d.eatenG }))} unit="g" />
         {alert && <p className={`banner ${alert}`}>Appetite looks {alert === "low" ? "lower" : "higher"} than usual today.</p>}

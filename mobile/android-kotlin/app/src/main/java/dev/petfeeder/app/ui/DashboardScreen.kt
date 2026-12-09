@@ -115,16 +115,13 @@ fun DashboardScreen(vm: FeederViewModel, ui: UiState, modifier: Modifier) {
             }
         }
 
-        // Next feed + battery
+        // Next feed
         SmartCard(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column {
                     Caption("Next feed")
                     Text(s?.nextFeed?.let { "${fmtTime(it.ts)}  ·  ${it.grams.toInt()} g" } ?: "No feed scheduled",
                         style = MaterialTheme.typography.titleMedium)
-                }
-                s?.vbatMv?.takeIf { it > 0 }?.let { mv ->
-                    Pill("Battery %.2f V".format(mv / 1000.0), kind = if (mv < 3500) PillKind.Warn else PillKind.Neutral)
                 }
             }
         }
@@ -141,6 +138,8 @@ fun DashboardScreen(vm: FeederViewModel, ui: UiState, modifier: Modifier) {
                 OutlinedButton(onClick = vm::buzz) { Text("Beep") }
             }
         }
+
+        if (s != null) LiveSensorsCard(s, ui.statusAt, Modifier.fillMaxWidth())
 
         if (ui.events.isNotEmpty()) {
             SmartCard(Modifier.fillMaxWidth()) {

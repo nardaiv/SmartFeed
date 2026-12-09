@@ -42,7 +42,10 @@ struct Status {
   float bowlG = 0;
   uint8_t hopperPct = 0;
   uint16_t hopperMm = 0;
-  uint16_t vbatMv = 0;
+  uint16_t vbatMv = 0;            // 0 when no battery is configured
+  bool batteryPresent = false;    // config power.battery: lets the apps say "no battery" instead of a made-up number
+  float feedTargetG = 0;          // while a feed runs: the portion asked for, else 0
+  float feedDispensedG = 0;       // while a feed runs: grams that reached the bowl so far
   FeederState feeder = FeederState::Idle;
   PowerMode mode = PowerMode::Normal;
   bool timeSynced = false;

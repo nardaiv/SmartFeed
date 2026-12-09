@@ -1,4 +1,5 @@
 // First-time setup in the browser (any gadget): join the feeder's hotspot, then pick home Wi-Fi.
+import { Logo } from "../components/Logo";
 import { useEffect, useState } from "react";
 import { localFetch, setToken, type Transport } from "../lib/transport";
 
@@ -68,7 +69,7 @@ export function Setup({ transport }: { transport: Transport }) {
 
   return (
     <div className="app setup">
-      <h1>🐾 Feeder setup</h1>
+      <h1 className="brand"><Logo />Feeder setup</h1>
       {state === "scan" && <p>Scanning for Wi-Fi networks…</p>}
       {state === "form" && (
         <section className="card">

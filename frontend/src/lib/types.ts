@@ -23,7 +23,12 @@ export interface Status {
   bowl_g: number;
   hopper_pct: number;
   hopper_mm: number;
-  vbat_mv: number;
+  vbat_mv: number;               // 0 when no battery is configured
+  /** Config power.battery. Missing on firmware older than this field. */
+  battery?: boolean;
+  /** While a feed runs: the portion asked for and the grams that reached the bowl so far. */
+  feed_target_g?: number;
+  feed_dispensed_g?: number;
   mode: Mode;
   time_synced: boolean;
   feeder: FeederState;
@@ -58,7 +63,7 @@ export interface Config {
   feed: { default_g: number; max_open_ms: number; grace_min: number; chime: boolean; overshoot_g: number };
   hopper: { empty_mm: number; full_mm: number; low_pct: number };
   scale: { factor: number; offset: number };
-  power: { eco_sample_min: number; oled_timeout_s: number; ble_in_normal: boolean };
+  power: { eco_sample_min: number; oled_timeout_s: number; ble_in_normal: boolean; battery?: boolean };
   ota: { repo: string; auto_check: boolean };
   cloud: { enabled: boolean; url: string };
 }

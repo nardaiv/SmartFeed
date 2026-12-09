@@ -27,6 +27,7 @@ class DemoTransport : Transport {
     override val kind = Transport.Kind.DEMO
     private var bowl = 12.0
     private var hopperMm = 120
+    private var pouring = 0.0 to 0.0   // (grams so far, target) while a demo feed runs
     private var config = Config(
         name = "Demo feeder",
         schedule = listOf(ScheduleSlot(1, "07:00", 30.0), ScheduleSlot(2, "18:00", 30.0)),
@@ -50,7 +51,9 @@ class DemoTransport : Transport {
     override suspend fun status() = Status(
         ts = now(), bowlG = bowl, hopperMm = hopperMm,
         hopperPct = ((250 - hopperMm) * 100 / 210).coerceIn(0, 100),
-        vbatMv = 4020, timeSynced = true, wifi = "up", rssi = -58, ip = "demo",
+        vbatMv = if (config.power.battery) 3980 else 0, battery = config.power.battery,
+        feeder = if (pouring.second > 0) "dispensing" else "idle", feedTargetG = pouring.second, feedDispensedG = pouring.first,
+        timeSynced = true, wifi = "up", rssi = -58, ip = "demo",
         nextFeed = NextFeed(slot = 2, ts = now() + 3 * 3600, grams = 30.0), uptimeS = now() % 100_000,
     )
 
@@ -65,8 +68,16 @@ class DemoTransport : Transport {
         when (cmd) {
             "feed" -> {
                 val g = args?.get("grams")?.jsonPrimitive?.doubleOrNull ?: 20.0
-                delay(1500)
-                bowl += g
+                // Pour in small steps so the dashboard's progress bar has something to show.
+                var got = 0.0
+                while (got < g) {
+                    pouring = got to g
+                    delay(400)
+                    val step = minOf(g - got, 2.0)
+                    got += step
+                    bowl += step
+                }
+                pouring = 0.0 to 0.0
                 hopperMm += 2
                 events += FeederEvent(now(), "feed_done", "ble", buildJsonObject { put("target_g", g); put("dispensed_g", g - 0.4) })
             }

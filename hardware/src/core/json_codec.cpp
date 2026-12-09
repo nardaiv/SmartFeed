@@ -41,7 +41,10 @@ void status(JsonObject o, const Status& s) {
   o["bowl_g"] = serialized(String(s.bowlG, 1));
   o["hopper_pct"] = s.hopperPct;
   o["hopper_mm"] = s.hopperMm;
-  o["vbat_mv"] = s.vbatMv;
+  o["battery"] = s.batteryPresent;
+  o["vbat_mv"] = s.batteryPresent ? s.vbatMv : 0;
+  o["feed_target_g"] = serialized(String(s.feedTargetG, 1));
+  o["feed_dispensed_g"] = serialized(String(s.feedDispensedG, 1));
   o["mode"] = app::toString(s.mode);
   o["time_synced"] = s.timeSynced;
   o["feeder"] = app::toString(s.feeder);

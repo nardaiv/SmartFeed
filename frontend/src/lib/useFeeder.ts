@@ -14,6 +14,7 @@ const NOTIFY: Partial<Record<FeederEvent["type"], (e: FeederEvent) => string>> =
 export function useFeeder(t: Transport) {
   const [status, setStatus] = useState<Status | null>(null);
   const [events, setEvents] = useState<FeederEvent[]>([]);
+  const [updatedAt, setUpdatedAt] = useState<number | null>(null);   // when the last status arrived (ms)
   const [error, setError] = useState<string | null>(null);
   const [ota, setOta] = useState<{ phase: string; pct?: number } | null>(null);
   const tRef = useRef(t);
@@ -21,10 +22,10 @@ export function useFeeder(t: Transport) {
 
   useEffect(() => {
     let alive = true;
-    t.status().then((s) => alive && setStatus(s)).catch((e) => alive && setError(String(e)));
+    t.status().then((s) => { if (alive) { setStatus(s); setUpdatedAt(Date.now()); } }).catch((e) => alive && setError(String(e)));
     t.events().then((ev) => alive && setEvents(ev.slice(-50).reverse())).catch(() => {});
     const unsub = t.subscribe((f) => {
-      if (f.t === "status") { setStatus(f.d); setError(null); }
+      if (f.t === "status") { setStatus(f.d); setUpdatedAt(Date.now()); setError(null); }
       if (f.t === "event") {
         setEvents((prev) => [f.d, ...prev].slice(0, 50));
         const msg = NOTIFY[f.d.type]?.(f.d);
@@ -37,5 +38,5 @@ export function useFeeder(t: Transport) {
     return () => { alive = false; unsub(); };
   }, [t]);
 
-  return { status, events, error, ota };
+  return { status, events, error, ota, updatedAt };
 }

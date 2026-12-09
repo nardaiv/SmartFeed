@@ -38,6 +38,7 @@ struct Config {
   uint16_t ecoSampleMin = 15;
   uint16_t oledTimeoutS = 60;
   bool bleInNormal = true;
+  bool batteryPresent = false;   // false = powered from USB/adapter: no battery reading, no low-battery alert
   char otaRepo[64] = "OWNER/REPO";
   bool otaAutoCheck = true;
   bool cloudEnabled = false;

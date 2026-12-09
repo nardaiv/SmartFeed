@@ -1,6 +1,7 @@
 // Cloud-only pages (built with --mode cloud): account + device list + pairing code.
 import { useEffect, useRef, useState } from "react";
 import { fetchPublicConfig, googleLogin, loadGoogle } from "../lib/cloudAuth";
+import { Logo } from "../components/Logo";
 
 function GoogleButton({ clientId, onLogin, onError }: { clientId: string; onLogin: () => void; onError: (m: string) => void }) {
   const box = useRef<HTMLDivElement>(null);
@@ -43,7 +44,7 @@ export function CloudLogin({ onLogin }: { onLogin: () => void }) {
 
   return (
     <div className="app setup">
-      <h1>🐾 SmartFeed Cloud</h1>
+      <h1 className="brand"><Logo />SmartFeed Cloud</h1>
       <p className="muted">An account is only needed for remote access. The feeder works fully without one.</p>
       {googleId && (
         <section className="card">

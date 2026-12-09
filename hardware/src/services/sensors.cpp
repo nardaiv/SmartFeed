@@ -43,11 +43,13 @@ static void sampleSlow() {
   storage::Config c = storage::config();
   uint16_t mm = ultrasonic::readMm(3);
   uint8_t pct = ultrasonic::toPercent(mm, c.hopperEmptyMm, c.hopperFullMm);
-  uint16_t vbat = analogReadMilliVolts(pins::VBAT_ADC) * 2;  // 100k/100k divider
+  // With no battery (USB or adapter) the divider reads ~0 or 5 V: don't read it, don't report it.
+  uint16_t vbat = c.batteryPresent ? analogReadMilliVolts(pins::VBAT_ADC) * 2 : 0;  // 100k/100k divider
   app::update([&](Status& s) {
     s.hopperMm = mm;
     s.hopperPct = pct;
     s.vbatMv = vbat;
+    s.batteryPresent = c.batteryPresent;
   });
 
   if (mm && pct < c.lowPct && !s_lowFoodReported) {
@@ -56,8 +58,7 @@ static void sampleSlow() {
   } else if (pct >= c.lowPct + 5) {
     s_lowFoodReported = false;  // hysteresis
   }
-  // Only meaningful on the battery build (on USB/adapter the divider reads ~0 or 5 V).
-  if (vbat > 2500 && vbat < cfg::VBAT_LOW_MV && !s_batteryLowReported) {
+  if (c.batteryPresent && vbat > 2500 && vbat < cfg::VBAT_LOW_MV && !s_batteryLowReported) {
     app::postEvent(EventType::BatteryLow, FeedSource::Schedule, vbat);
     s_batteryLowReported = true;
   }

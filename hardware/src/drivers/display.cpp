@@ -65,7 +65,8 @@ void render(Screen screen, const Status& s) {
       u8g2.drawStr(0, 24, buf);
       snprintf(buf, sizeof buf, "Hopper: %umm", s.hopperMm);
       u8g2.drawStr(0, 36, buf);
-      snprintf(buf, sizeof buf, "Battery: %umV", s.vbatMv);
+      if (s.batteryPresent) snprintf(buf, sizeof buf, "Battery: %umV", s.vbatMv);
+      else snprintf(buf, sizeof buf, "Battery: none (USB)");
       u8g2.drawStr(0, 48, buf);
       snprintf(buf, sizeof buf, "FW %s", FW_VERSION);
       u8g2.drawStr(0, 60, buf);

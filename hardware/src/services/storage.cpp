@@ -54,6 +54,7 @@ void configToJson(const Config& c, JsonObject o) {
   pw["eco_sample_min"] = c.ecoSampleMin;
   pw["oled_timeout_s"] = c.oledTimeoutS;
   pw["ble_in_normal"] = c.bleInNormal;
+  pw["battery"] = c.batteryPresent;
   JsonObject ota = o["ota"].to<JsonObject>();
   ota["repo"] = c.otaRepo;
   ota["auto_check"] = c.otaAutoCheck;
@@ -101,6 +102,7 @@ bool configFromJson(JsonVariantConst in, Config& c, String& err) {
   c.ecoSampleMin = constrain(p["eco_sample_min"] | c.ecoSampleMin, 1, 240);
   c.oledTimeoutS = p["oled_timeout_s"] | c.oledTimeoutS;
   c.bleInNormal = p["ble_in_normal"] | c.bleInNormal;
+  c.batteryPresent = p["battery"] | c.batteryPresent;
   JsonVariantConst o = in["ota"];
   if (o["repo"].is<const char*>()) strlcpy(c.otaRepo, o["repo"], sizeof c.otaRepo);
   c.otaAutoCheck = o["auto_check"] | c.otaAutoCheck;

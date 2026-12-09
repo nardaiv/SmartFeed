@@ -36,7 +36,19 @@ static float bowl() { return app::snapshot().bowlG; }
 static void enter(FeederState st) {
   s_state = st;
   s_stateSince = millis();
-  app::update([st](Status& s) { s.feeder = st; });
+  app::update([st](Status& s) {
+    s.feeder = st;
+    if (st == FeederState::Idle) s.feedTargetG = s.feedDispensedG = 0;  // progress is only shown while a feed runs
+  });
+}
+
+// Live progress for the apps' "dispensing" bar (grams that reached the bowl since the feed began).
+static float s_shownG = -1;
+static void publishProgress() {
+  float got = fmaxf(0.0f, bowl() - s_startG);
+  if (fabsf(got - s_shownG) < 0.1f) return;
+  s_shownG = got;
+  app::update([got](Status& s) { s.feedDispensedG = got; });
 }
 
 static uint32_t inState() { return millis() - s_stateSince; }
@@ -176,6 +188,8 @@ static void step() {
       s_startMs = millis();
       s_retries = 0;
       persistInProgress(true);
+      s_shownG = -1;
+      app::update([](Status& s) { s.feedTargetG = s_target; s.feedDispensedG = 0; });
       app::postEvent(EventType::FeedStart, s_req.source, s_target);
       if (c.chime) buzzer::play(buzzer::Pattern::Chime);
       enter(FeederState::Prechime);
@@ -193,6 +207,7 @@ static void step() {
       break;
     case FeederState::Dispensing: {
       float dispensed = bowl() - s_startG;
+      publishProgress();
       if (dispensed >= s_target - c.overshootG) {
         gate::close();
         tick::disarmGateTimeout();
@@ -218,6 +233,7 @@ static void step() {
       }
       break;
     case FeederState::Settle:
+      publishProgress();
       if (inState() > 1500) {  // let kibble settle before the final weight
         finish(true);
         enter(FeederState::Idle);

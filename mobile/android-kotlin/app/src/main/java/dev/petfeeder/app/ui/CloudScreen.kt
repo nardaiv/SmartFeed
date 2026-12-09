@@ -119,6 +119,8 @@ private fun LoginForm(defaultUrl: String, onGoogle: (String) -> Unit, onSubmit: 
     if (BuildConfig.GOOGLE_WEB_CLIENT_ID.isNotBlank()) {
         Button(onClick = { onGoogle(url) }, enabled = url.startsWith("http"), modifier = Modifier.fillMaxWidth()) { Text("Continue with Google") }
         Text("or use email and password", style = MaterialTheme.typography.bodySmall)
+    } else {
+        Caption("Google sign-in is off in this build (it needs a Google client ID, see the app README). Use email and password.")
     }
     OutlinedTextField(email, { email = it }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))

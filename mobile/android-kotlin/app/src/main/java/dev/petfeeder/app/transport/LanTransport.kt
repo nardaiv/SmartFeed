@@ -1,6 +1,7 @@
 package dev.petfeeder.app.transport
 
 import dev.petfeeder.app.core.LogCodec
+import dev.petfeeder.app.discovery.LocalNameDns
 import dev.petfeeder.app.model.Ack
 import dev.petfeeder.app.model.Config
 import dev.petfeeder.app.model.FeederEvent
@@ -141,6 +142,7 @@ class LanTransport(
             .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .pingInterval(20, TimeUnit.SECONDS)
+            .dns(LocalNameDns.shared)   // `.local` names on Android 8–11 (plan.md §17 L1)
             .build()
 
         /** Parses one WebSocket frame (protocol.md §3); unknown frame types are ignored. */

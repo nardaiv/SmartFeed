@@ -5,22 +5,24 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import dev.petfeeder.app.R
 import dev.petfeeder.app.model.ScheduleSlot
 
 private val timeRe = Regex("""^([01]\d|2[0-3]):[0-5]\d$""")
@@ -37,12 +39,15 @@ fun ScheduleScreen(vm: FeederViewModel, ui: UiState, modifier: Modifier) {
           SmartCard(Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(s.time, { slots[i] = s.copy(time = it) }, label = { Text("Time") }, singleLine = true,
-                    isError = !timeRe.matches(s.time), modifier = Modifier.width(100.dp))
+                    isError = !timeRe.matches(s.time), modifier = Modifier.weight(1.1f))
                 OutlinedTextField(if (s.grams == 0.0) "" else s.grams.toInt().toString(),
                     { slots[i] = s.copy(grams = it.toDoubleOrNull() ?: 0.0) }, label = { Text("Grams") }, singleLine = true,
-                    modifier = Modifier.width(90.dp))
+                    modifier = Modifier.weight(1f))
                 Switch(s.enabled, { slots[i] = s.copy(enabled = it) })
-                TextButton(onClick = { slots.removeAt(i) }) { Text("Remove") }
+                IconButton(onClick = { slots.removeAt(i) }) {
+                    Icon(painterResource(R.drawable.ic_delete), contentDescription = "Remove this feeding time",
+                        tint = smartPalette().bad)
+                }
             }
           }
         }

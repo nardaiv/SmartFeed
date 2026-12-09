@@ -71,6 +71,7 @@ class ConfigDraft(c: Config) {
     var oledS by mutableStateOf(c.power.oledTimeoutS.toString())
     var ecoMin by mutableStateOf(c.power.ecoSampleMin.toString())
     var bleInNormal by mutableStateOf(c.power.bleInNormal)
+    var battery by mutableStateOf(c.power.battery)
     var repo by mutableStateOf(c.ota.repo)
     var autoCheck by mutableStateOf(c.ota.autoCheck)
 
@@ -102,7 +103,7 @@ class ConfigDraft(c: Config) {
         }
         putJsonObject("power") {
             put("oled_timeout_s", oledS.trim().toIntOrNull() ?: 0); put("eco_sample_min", ecoMin.trim().toIntOrNull() ?: 0)
-            put("ble_in_normal", bleInNormal)
+            put("ble_in_normal", bleInNormal); put("battery", battery)
         }
         putJsonObject("ota") { put("repo", repo.trim()); put("auto_check", autoCheck) }
     }
@@ -177,6 +178,7 @@ fun DeviceSettingsScreen(vm: FeederViewModel, ui: UiState, onBack: () -> Unit, m
             Text("Screen and power", style = MaterialTheme.typography.titleMedium)
             PillField(draft.oledS, { draft.oledS = it.filter(Char::isDigit) }, "Screen turns off after (s)", number = true)
             PillField(draft.ecoMin, { draft.ecoMin = it.filter(Char::isDigit) }, "In ECO, wake to weigh every (min)", number = true)
+            SwitchRow("Runs on a battery", "Off when powered from USB or an adapter: the feeder then skips the battery reading and the app says \"No battery\"", draft.battery) { draft.battery = it }
             SwitchRow("Bluetooth in NORMAL mode", "Off saves a little power; the app then connects over Wi-Fi only", draft.bleInNormal) { draft.bleInNormal = it }
             if (!draft.bleInNormal && ui.transportKind == Transport.Kind.BLE) Banner("You're connected over Bluetooth: after saving, the feeder won't accept Bluetooth until setup mode.", kind = PillKind.Warn)
             var eco by remember { mutableStateOf(false) }

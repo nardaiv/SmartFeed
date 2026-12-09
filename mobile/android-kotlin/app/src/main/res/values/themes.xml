@@ -1,5 +1,5 @@
 <resources>
     <!-- Compose draws everything; this only sets the window before the first frame. -->
     <style name="Theme.PetFeeder" parent="android:Theme.Material.Light.NoActionBar" />
-    <color name="launcher_bg">#FFF3E0</color>
+    <color name="launcher_bg">#DEFDE4</color>
 </resources>

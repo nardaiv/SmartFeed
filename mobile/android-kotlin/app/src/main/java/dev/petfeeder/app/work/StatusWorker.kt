@@ -11,8 +11,10 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import dev.petfeeder.app.data.Prefs
+import dev.petfeeder.app.discovery.LocalNameDns
 import dev.petfeeder.app.notify.Notifications
 import dev.petfeeder.app.transport.LanTransport
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.concurrent.TimeUnit
 
 class StatusWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
@@ -22,6 +24,10 @@ class StatusWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val lan = LanTransport(url, prefs.token())
         // Not on the home network (or the feeder is in ECO with Wi-Fi off): nothing to do, try next period.
         val status = runCatching { lan.status() }.getOrElse { return Result.success() }
+        // Keep the fallback address of a `.local` feeder fresh.
+        url.toHttpUrlOrNull()?.takeIf { LocalNameDns.isLocalName(it.host) }?.let { u ->
+            runCatching { LocalNameDns.shared.remember(u, status.ip, lan.info().deviceId) }
+        }
         val lowPct = runCatching { lan.getConfig().hopper.lowPct }.getOrDefault(15)
 
         // Low food: notify once, re-arm after a refill.

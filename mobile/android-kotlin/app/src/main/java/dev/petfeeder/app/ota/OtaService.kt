@@ -58,7 +58,7 @@ class OtaService : Service() {
     }
 
     private fun build(pct: Int): Notification = NotificationCompat.Builder(this, Notifications.ACTIVITY)
-        .setSmallIcon(R.drawable.ic_feeder)
+        .setSmallIcon(R.drawable.ic_logo)
         .setContentTitle("Updating the feeder")
         .setContentText("Sending over Bluetooth: $pct %")
         .setProgress(100, pct, false)

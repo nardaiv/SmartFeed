@@ -43,7 +43,12 @@ data class Status(
     @SerialName("bowl_g") val bowlG: Double = 0.0,
     @SerialName("hopper_pct") val hopperPct: Int = 0,
     @SerialName("hopper_mm") val hopperMm: Int = 0,
-    @SerialName("vbat_mv") val vbatMv: Int = 0,
+    @SerialName("vbat_mv") val vbatMv: Int = 0,          // 0 when no battery is configured
+    /** Config power.battery; null on firmware that predates the setting. */
+    val battery: Boolean? = null,
+    /** While a feed runs: the portion asked for and the grams that reached the bowl so far. */
+    @SerialName("feed_target_g") val feedTargetG: Double = 0.0,
+    @SerialName("feed_dispensed_g") val feedDispensedG: Double = 0.0,
     val mode: String = "normal",
     @SerialName("time_synced") val timeSynced: Boolean = false,
     val feeder: String = "idle",          // idle|prechime|opening|dispensing|closing|settle|fault
@@ -105,6 +110,8 @@ data class PowerConfig(
     @SerialName("eco_sample_min") val ecoSampleMin: Int = 15,
     @SerialName("oled_timeout_s") val oledTimeoutS: Int = 60,
     @SerialName("ble_in_normal") val bleInNormal: Boolean = true,
+    /** The feeder runs on a battery. Off (the default): no battery reading, the apps say "No battery". */
+    val battery: Boolean = false,
 )
 
 @Serializable
