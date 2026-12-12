@@ -16,6 +16,16 @@ if (file("google-services.json").exists()) {
 // ~/.gradle/gradle.properties, or as the GOOGLE_WEB_CLIENT_ID environment variable. Empty = the button is hidden.
 val googleWebClientId: String = (findProperty("googleWebClientId") as String?) ?: System.getenv("GOOGLE_WEB_CLIENT_ID") ?: ""
 
+// Version: release.yml passes the tag (v1.2.3 -> APP_VERSION=1.2.3); local builds keep 0.1.0.
+// versionCode = major*10000 + minor*100 + patch, so it only goes up while each part stays below 100.
+val appVersion: String = System.getenv("APP_VERSION")?.takeIf { it.isNotBlank() } ?: "0.1.0"
+val appVersionCode: Int = Regex("""^(\d+)\.(\d+)\.(\d+)""").find(appVersion)?.destructured
+    ?.let { (major, minor, patch) -> major.toInt() * 10000 + minor.toInt() * 100 + patch.toInt() } ?: 1
+
+// Release signing (release.yml). Set ANDROID_KEYSTORE_FILE (+ _PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD) to
+// sign `assembleRelease`; without them the release build still compiles but stays unsigned (the local default).
+val releaseKeystore: String? = System.getenv("ANDROID_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
+
 android {
     namespace = "dev.petfeeder.app"
     // Android 17 QPR2 (API 37.2): current AndroidX (Compose 1.13) needs >= 37.1.
@@ -27,8 +37,8 @@ android {
         applicationId = "dev.petfeeder.app"
         minSdk = 26          // Android 8.0: BLE 2M PHY, notification channels
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = appVersionCode
+        versionName = appVersion
         // GitHub repo that publishes firmware releases (plan.md §6.7). Replace once the repo exists.
         buildConfigField("String", "OTA_REPO", "\"nardaiv/SmartFeed\"")
         // Default cloud instance (same placeholder as the firmware's DEFAULT_CLOUD_URL); users can type any self-hosted URL.
@@ -36,8 +46,20 @@ android {
         buildConfigField("String", "DEFAULT_CLOUD_URL", "\"https://cloud.petfeeder.example\"")
     }
 
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig = signingConfigs.findByName("release")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

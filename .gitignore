@@ -26,3 +26,6 @@ backend/internal/web/dist/*
 # Firmware signing keys (plan.md §15 R5): the private key must never be committed
 *.pem
 *.key
+# Android release keystore
+*.jks
+*.keystore
