@@ -354,6 +354,12 @@ class FeederViewModel(app: Application) : AndroidViewModel(app) {
         say("Scale zeroed")
     }
 
+    /** Moves the gate without feeding ("open" closes itself after 3 s, "close", "sweep"). The feeder refuses while busy. */
+    fun servoTest(action: String) = launchSafe {
+        transport?.command("servo_test", buildJsonObject { put("action", action) })
+        say(when (action) { "open" -> "Gate opening for 3 s"; "close" -> "Gate closing"; else -> "Sweeping the gate" })
+    }
+
     fun buzz() = launchSafe { transport?.command("buzz", buildJsonObject { put("pattern", "find") }) }
 
     fun saveSchedule(slots: List<ScheduleSlot>) = launchSafe {

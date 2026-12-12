@@ -8,6 +8,7 @@
 #include "drivers/buzzer.h"
 #include "drivers/scale.h"
 #include "services/cloud_link.h"
+#include "services/feeder.h"
 #include "services/local_auth.h"
 #include "services/network.h"
 #include "services/ota.h"
@@ -121,6 +122,12 @@ void execute(JsonVariantConst cmd, FeedSource src, bool local, JsonObject ack) {
     ack["pending"] = true;
   } else if (!strcmp(name, "buzz")) {
     buzzer::play(buzzer::Pattern::Chime);
+  } else if (!strcmp(name, "servo_test")) {
+    // Moves the gate with nothing to feed, to check the servo and its wiring. Only with someone at the feeder.
+    if (!local) return fail(ack, "local only");
+    const char* a = args["action"] | "";
+    if (strcmp(a, "open") && strcmp(a, "close") && strcmp(a, "sweep")) return fail(ack, "action: open, close or sweep");
+    if (!feeder::servoTest(a)) return fail(ack, "busy");
   } else if (!strcmp(name, "reboot")) {
     power::requestReboot();
   } else if (!strcmp(name, "factory_reset")) {

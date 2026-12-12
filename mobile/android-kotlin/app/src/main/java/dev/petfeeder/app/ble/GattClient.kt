@@ -17,6 +17,8 @@ import android.content.IntentFilter
 import android.os.Build
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -142,30 +144,63 @@ class GattClient(private val context: Context, val device: BluetoothDevice) {
         op<Unit>(15_000) { g.discoverServices() }
     }
 
-    /** Bonding: the system shows the passkey dialog; the user types the 6 digits from the OLED. */
-    private suspend fun awaitBond() {
+    /**
+     * Bonding with the passkey shown on the feeder's OLED. The app asks for it itself ([PairingPrompt]) and answers
+     * Android's pairing request with setPin: for LE passkey entry the request arrives as a PIN request, and the
+     * stack turns the digits into the passkey. The system dialog is suppressed so there aren't two boxes; on
+     * phones that never showed it (some Xiaomi), this is the only way to pair.
+     */
+    @SuppressLint("MissingPermission")
+    private suspend fun awaitBond() = coroutineScope {
         val done = CompletableDeferred<Boolean>()
+        var requested = false        // Android's pairing request for this feeder has arrived
+        var code: String? = null     // what the user typed, if they were quicker than the request
+        fun answer() {
+            val c = code ?: return
+            if (!requested && device.bondState != BluetoothDevice.BOND_BONDING) return
+            if (!device.setPin(c.toByteArray())) Log.w(TAG, "setPin refused")
+        }
         val receiver = object : BroadcastReceiver() {
-            override fun onReceive(c: Context, i: Intent) {
+            override fun onReceive(ctx: Context, i: Intent) {
                 val dev: BluetoothDevice? = if (Build.VERSION.SDK_INT >= 33)
                     i.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
                 else @Suppress("DEPRECATION") i.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
                 if (dev?.address != device.address) return
-                when (i.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, -1)) {
-                    BluetoothDevice.BOND_BONDED -> done.complete(true)
-                    BluetoothDevice.BOND_NONE -> done.complete(false)
+                when (i.action) {
+                    BluetoothDevice.ACTION_PAIRING_REQUEST -> {
+                        val variant = i.getIntExtra(BluetoothDevice.EXTRA_PAIRING_VARIANT, -1)
+                        Log.i(TAG, "pairing request, variant $variant")
+                        if (variant == BluetoothDevice.PAIRING_VARIANT_PIN || variant == VARIANT_PASSKEY) {
+                            requested = true
+                            if (isOrderedBroadcast) abortBroadcast()   // our box replaces the system dialog
+                            answer()
+                        }
+                    }
+                    BluetoothDevice.ACTION_BOND_STATE_CHANGED -> when (i.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, -1)) {
+                        BluetoothDevice.BOND_BONDED -> done.complete(true)
+                        BluetoothDevice.BOND_NONE -> done.complete(false)
+                    }
                 }
             }
         }
-        ContextCompat.registerReceiver(
-            context, receiver, IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED), ContextCompat.RECEIVER_EXPORTED,
-        )
+        val filter = IntentFilter().apply {
+            addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
+            addAction(BluetoothDevice.ACTION_PAIRING_REQUEST)
+            priority = IntentFilter.SYSTEM_HIGH_PRIORITY - 1   // ahead of the Settings app's pairing dialog
+        }
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
+        PairingPrompt.start(device.name ?: "SmartFeed")
+        val codes = launch {
+            for (c in PairingPrompt.codes) { code = c; answer() }
+        }
         try {
             if (!device.createBond() && device.bondState != BluetoothDevice.BOND_BONDING) {
                 throw GattException("could not start pairing")
             }
-            if (!withTimeout(90_000) { done.await() }) throw GattException(BOND_HELP)
+            if (!withTimeout(120_000) { done.await() }) throw GattException(BOND_HELP)
         } finally {
+            codes.cancel()
+            PairingPrompt.end()
             context.unregisterReceiver(receiver)
         }
     }
@@ -213,8 +248,10 @@ class GattClient(private val context: Context, val device: BluetoothDevice) {
     companion object {
         private const val TAG = "GattClient"
         const val GATT_ERROR_133 = 133
+        /** BluetoothDevice.PAIRING_VARIANT_PASSKEY (hidden constant); some stacks send it for passkey entry. */
+        private const val VARIANT_PASSKEY = 1
         /** The feeder only lets a new phone pair in setup mode or right after a button press (plan.md §15 R1). */
-        const val BOND_HELP = "Pairing failed. Press the feeder's button once, then try again and type the code shown on its screen. " +
+        const val BOND_HELP = "Pairing failed. Press the feeder's button once, then try again and type the 6-digit code from its screen in the app. " +
             "If it still fails, remove SmartFeed in Android Bluetooth settings first."
 
         /** 5/137 = insufficient authentication, 19 = remote closed (also what the feeder does to an unknown phone). */

@@ -97,6 +97,19 @@ export function Settings({ transport, info, ota, onInfoChange }: {
       </section>
 
       <section className="card">
+        <h2>Test the servo</h2>
+        <div className="row">
+          <button disabled={transport.kind !== "local"} onClick={() => run("servo_test", { action: "open" })}>Open gate (3 s)</button>
+          <button disabled={transport.kind !== "local"} onClick={() => run("servo_test", { action: "close" })}>Close gate</button>
+          <button disabled={transport.kind !== "local"} onClick={() => run("servo_test", { action: "sweep" })}>Sweep twice</button>
+        </div>
+        <p className="muted small">
+          Moves the gate with no food, to check the servo and its linkage. It never stays open: "Open" closes by itself after 3 seconds.
+          {transport.kind !== "local" ? " Only available on the home network or Bluetooth, with you at the feeder." : " Stay near the feeder; it refuses while a feed is running."}
+        </p>
+      </section>
+
+      <section className="card">
         <h2>Power</h2>
         <label className="row">
           <input type="checkbox" checked={!!battery} disabled={battery === null} onChange={(e) => saveBattery(e.target.checked)} />

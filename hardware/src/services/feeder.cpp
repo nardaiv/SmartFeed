@@ -178,10 +178,47 @@ static void checkSchedule() {
 
 // ------------------------------------------------------- state machine ---
 
+// ----------------------------------------------------------- servo test ---
+// A test is a short list of gate moves, advanced from the feeder task so only one task ever drives the gate.
+
+struct TestStep { bool open; uint16_t ms; };
+static const TestStep TEST_OPEN[]  = {{true, 3000}, {false, 600}};   // never stays open: it closes itself
+static const TestStep TEST_CLOSE[] = {{false, 600}};
+static const TestStep TEST_SWEEP[] = {{true, 800}, {false, 800}, {true, 800}, {false, 800}};
+static volatile uint8_t s_testReq = 0;   // 1 open, 2 close, 3 sweep; set by servoTest(), taken in Idle
+static const TestStep* s_test = nullptr;
+static uint8_t s_testLen = 0, s_testIdx = 0;
+static uint32_t s_testStepAt = 0;
+
+// True while a test owns the gate (a queued feed waits until it ends).
+static bool runServoTest() {
+  if (!s_test) {
+    uint8_t r = s_testReq;
+    if (!r) return false;
+    s_testReq = 0;
+    s_test = r == 1 ? TEST_OPEN : r == 2 ? TEST_CLOSE : TEST_SWEEP;
+    s_testLen = r == 1 ? 2 : r == 2 ? 1 : 4;
+    s_testIdx = 0;
+    s_testStepAt = millis();
+    s_test[0].open ? gate::open() : gate::close();
+    return true;
+  }
+  if (millis() - s_testStepAt < s_test[s_testIdx].ms) return true;
+  if (++s_testIdx >= s_testLen) {
+    gate::relax();   // stop the pulses: no jitter or current while closed
+    s_test = nullptr;
+    return false;
+  }
+  s_testStepAt = millis();
+  s_test[s_testIdx].open ? gate::open() : gate::close();
+  return true;
+}
+
 static void step() {
   storage::Config c = storage::config();
   switch (s_state) {
     case FeederState::Idle: {
+      if (runServoTest()) return;
       if (xQueueReceive(app::feedQueue, &s_req, 0) != pdTRUE) return;
       s_target = s_req.grams > 0 ? s_req.grams : c.defaultPortionG;
       s_startG = bowl();
@@ -282,6 +319,13 @@ static void task(void*) {
 
 // --------------------------------------------------------------- public ---
 
+bool servoTest(const char* action) {
+  uint8_t r = !strcmp(action, "open") ? 1 : !strcmp(action, "close") ? 2 : !strcmp(action, "sweep") ? 3 : 0;
+  if (!r || !idle() || s_test || s_testReq) return false;
+  s_testReq = r;
+  return true;
+}
+
 void begin() {
   gate::begin();  // drives the gate CLOSED first thing
   Preferences p;
@@ -302,6 +346,6 @@ void begin() {
 
 void startTask() { xTaskCreatePinnedToCore(task, "feeder", 4096, nullptr, 5, &s_task, 1); }
 TaskHandle_t handle() { return s_task; }
-bool idle() { return s_state == FeederState::Idle && uxQueueMessagesWaiting(app::feedQueue) == 0; }
+bool idle() { return s_state == FeederState::Idle && !s_test && !s_testReq && uxQueueMessagesWaiting(app::feedQueue) == 0; }
 
 }  // namespace feeder

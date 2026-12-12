@@ -1,5 +1,7 @@
 #include "network.h"
 
+#include <esp_mac.h>
+
 #include <ArduinoJson.h>
 #include <DNSServer.h>
 #include <ESPmDNS.h>
@@ -46,8 +48,9 @@ const char* apSsid() { return s_apSsid; }
 const char* apPass() { return s_apPass; }
 
 static void makeApCredentials() {
+  // Read from eFuse: WiFi.macAddress() returns zeros before Wi-Fi starts, which named every feeder SmartFeed-0000.
   uint8_t mac[6];
-  WiFi.macAddress(mac);
+  esp_read_mac(mac, ESP_MAC_WIFI_STA);
   snprintf(s_apSsid, sizeof s_apSsid, "SmartFeed-%02X%02X", mac[4], mac[5]);
   Preferences p;
   p.begin("wifi", false);

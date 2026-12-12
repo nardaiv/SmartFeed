@@ -337,8 +337,12 @@ void begin(PowerMode mode, const char* name) {
       ->setCallbacks(new OtaDataCallbacks());
 
   NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
+  // A 31-byte advert can't hold the flags, the 128-bit service UUID and "SmartFeed-XXXX" together: the UUID
+  // goes in the advert (apps filter on it) and the name in the scan response. Without the scan response the
+  // name took the space and addServiceUUID failed silently, so phones filtering on the UUID saw nothing.
+  adv->enableScanResponse(true);
   adv->setName(name);
-  adv->addServiceUUID(SVC_FEEDER);
+  if (!adv->addServiceUUID(SVC_FEEDER)) log_e("service UUID does not fit in the advert");
   // Slow adverts in NORMAL save power; fast in SETUP so the app finds it immediately (units of 0.625 ms).
   bool fast = mode == PowerMode::Setup || mode == PowerMode::Safe;
   adv->setMinInterval(fast ? 160 : 1600);   // 100 ms : 1 s

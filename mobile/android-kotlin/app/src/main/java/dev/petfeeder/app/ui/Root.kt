@@ -41,6 +41,7 @@ fun PetFeederRoot(vm: FeederViewModel) {
     }
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
     val connected = ui.info != null
+    PairingDialog()   // in-app Bluetooth passkey entry, shown only while pairing
 
     Scaffold(
         snackbarHost = { SnackbarHost(snack) },

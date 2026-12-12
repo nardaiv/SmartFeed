@@ -38,7 +38,12 @@ import androidx.compose.ui.unit.dp
 import dev.petfeeder.app.discovery.Found
 import dev.petfeeder.app.discovery.browseLan
 import dev.petfeeder.app.discovery.scanBle
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Alignment
+import androidx.compose.runtime.mutableIntStateOf
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.merge
 
 private val blePermissions = if (Build.VERSION.SDK_INT >= 31)
@@ -51,6 +56,9 @@ private const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
 fun ConnectScreen(vm: FeederViewModel, ui: UiState, modifier: Modifier) {
     val ctx = LocalContext.current
     var scanning by remember { mutableStateOf(false) }
+    var scanRun by remember { mutableIntStateOf(0) }                 // bumped to restart a scan
+    var scanError by remember { mutableStateOf<String?>(null) }
+    var scanWaited by remember { mutableStateOf(false) }             // 15 s with nothing found
     val found = remember { mutableStateMapOf<String, Found>() }
     var manual by remember { mutableStateOf("http://smartfeed.local") }
     var cloud by remember { mutableStateOf(false) }
@@ -60,6 +68,7 @@ fun ConnectScreen(vm: FeederViewModel, ui: UiState, modifier: Modifier) {
     // Search needs only the Bluetooth permissions; refusing notifications or the local network still lets BLE work.
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
         scanning = blePermissions.all { granted[it] == true }
+        if (scanning) scanRun++
         if (granted[LOCAL_NETWORK] != null) lanDenied = granted[LOCAL_NETWORK] == false
     }
     var pendingLan by rememberSaveable { mutableStateOf<String?>(null) }
@@ -77,9 +86,13 @@ fun ConnectScreen(vm: FeederViewModel, ui: UiState, modifier: Modifier) {
             vm.connectLan(url)
         }
     }
-    LaunchedEffect(scanning) {
+    LaunchedEffect(scanning, scanRun) {
         if (!scanning) return@LaunchedEffect
-        merge(scanBle(ctx).catch { }, browseLan(ctx).catch { }).collect { found[it.key] = it }
+        scanError = null
+        scanWaited = false
+        launch { delay(15_000); scanWaited = true }
+        // A failed scan says why instead of leaving "Searching…" on screen with nothing happening.
+        merge(scanBle(ctx).catch { scanError = it.message }, browseLan(ctx).catch { }).collect { found[it.key] = it }
     }
 
     Column(modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -99,7 +112,17 @@ fun ConnectScreen(vm: FeederViewModel, ui: UiState, modifier: Modifier) {
             if (Build.VERSION.SDK_INT >= 33) all += Manifest.permission.POST_NOTIFICATIONS
             if (Build.VERSION.SDK_INT >= 37) all += LOCAL_NETWORK
             permissions.launch(all)
-        }, enabled = !scanning) { Text(if (scanning) "Searching…" else "Search") }
+        }) { Text(if (scanning) "Search again" else "Search") }
+        if (scanning && scanError == null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                Caption(if (found.isEmpty()) "Searching…" else "Searching… tap a feeder below")
+            }
+        }
+        scanError?.let { Banner(it, kind = PillKind.Warn) }
+        if (scanning && scanError == null && scanWaited && found.isEmpty()) {
+            Banner("No feeder found yet. Check that the feeder is not in ECO mode (the OLED shows the mode), that Bluetooth is on, and that you are within a metre or two. If you paired it before, remove it from the phone's Bluetooth settings first. Then tap Search again.")
+        }
 
         LazyColumn(Modifier.weight(1f)) {
             items(found.values.sortedBy { it.name }, key = { it.key }) { f ->

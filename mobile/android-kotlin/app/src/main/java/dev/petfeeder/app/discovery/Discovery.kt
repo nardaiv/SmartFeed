@@ -5,14 +5,12 @@ import android.annotation.SuppressLint
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.ScanCallback
-import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Build
-import android.os.ParcelUuid
 import dev.petfeeder.app.ble.FeederUuids
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -31,6 +29,20 @@ sealed interface Found {
     }
 }
 
+/** Plain words for ScanCallback error codes (Android limits an app to about 5 scan starts per 30 s). */
+internal fun scanFailure(code: Int) = when (code) {
+    ScanCallback.SCAN_FAILED_ALREADY_STARTED -> "A scan is already running"
+    ScanCallback.SCAN_FAILED_APPLICATION_REGISTRATION_FAILED, ScanCallback.SCAN_FAILED_OUT_OF_HARDWARE_RESOURCES ->
+        "The phone's Bluetooth is busy; turn Bluetooth off and on, then search again"
+    ScanCallback.SCAN_FAILED_SCANNING_TOO_FREQUENTLY -> "Android is limiting scans; wait 30 seconds, then search again"
+    ScanCallback.SCAN_FAILED_FEATURE_UNSUPPORTED -> "This phone can't scan for Bluetooth Low Energy devices"
+    else -> "Bluetooth scan failed (code $code)"
+}
+
+/** The feeder advertises its service UUID and is named "SmartFeed-XXXX" (its setup Wi-Fi name). */
+internal fun isFeeder(services: List<java.util.UUID>?, name: String?) =
+    services?.contains(FeederUuids.SERVICE) == true || name?.startsWith("SmartFeed", ignoreCase = true) == true
+
 /** Needs BLUETOOTH_SCAN (Android 12+) or location (Android 8–11); the UI asks first. */
 @SuppressLint("MissingPermission")
 fun scanBle(context: Context): Flow<Found.Ble> = callbackFlow {
@@ -39,15 +51,23 @@ fun scanBle(context: Context): Flow<Found.Ble> = callbackFlow {
         close(IllegalStateException("Bluetooth is off"))
         return@callbackFlow
     }
+    // No hardware filter: some phones (Xiaomi among them) apply a service-UUID filter to only part of the
+    // advertisement and then show nothing. The feeder is recognised here instead: by the service it advertises
+    // or by its "SmartFeed-XXXX" name (the name can sit in the scan response, the UUID in the main packet).
+    val seen = HashMap<String, Int>()
     val cb = object : ScanCallback() {
         override fun onScanResult(type: Int, r: ScanResult) {
+            if (!isFeeder(r.scanRecord?.serviceUuids?.map { it.uuid }, r.scanRecord?.deviceName ?: r.device.name)) return
+            // Several adverts a second per device: pass one on, plus changes of more than 5 dBm.
+            val prev = seen[r.device.address]
+            if (prev != null && kotlin.math.abs(prev - r.rssi) < 5) return
+            seen[r.device.address] = r.rssi
             trySend(Found.Ble(r.device, r.scanRecord?.deviceName ?: r.device.name ?: "SmartFeed", r.rssi))
         }
-        override fun onScanFailed(errorCode: Int) { close(IllegalStateException("BLE scan failed ($errorCode)")) }
+        override fun onScanFailed(errorCode: Int) { close(IllegalStateException(scanFailure(errorCode))) }
     }
-    val filter = ScanFilter.Builder().setServiceUuid(ParcelUuid(FeederUuids.SERVICE)).build()
     val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
-    scanner.startScan(listOf(filter), settings, cb)
+    scanner.startScan(null, settings, cb)
     awaitClose { runCatching { scanner.stopScan(cb) } }
 }
 

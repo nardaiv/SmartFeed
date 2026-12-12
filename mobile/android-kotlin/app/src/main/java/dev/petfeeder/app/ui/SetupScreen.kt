@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -35,10 +37,12 @@ fun SetupScreen(vm: FeederViewModel, modifier: Modifier) {
     var state by remember { mutableStateOf<ProvisionState?>(null) }
     val busy = state?.state == "connecting"
 
-    Column(modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Connect the feeder to Wi-Fi", style = MaterialTheme.typography.headlineSmall)
         Text("Use a 2.4 GHz network. The feeder tries it first and only keeps it if it works.", style = MaterialTheme.typography.bodySmall)
-        OutlinedTextField(ssid, { ssid = it }, label = { Text("Network name (SSID)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        // The feeder scans and lists what it can reach; tap one to fill in the name. Hidden networks: type it below.
+        WifiScanList(vm, selected = ssid, enabled = !busy) { ssid = it }
+        OutlinedTextField(ssid, { ssid = it.take(32) }, label = { Text("Network name (SSID)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         OutlinedSecureTextField(passState, label = { Text("Password") }, modifier = Modifier.fillMaxWidth())
         // plan.md §15 R6: without a PIN anyone on the Wi-Fi can control the feeder.
         OutlinedSecureTextField(

@@ -174,6 +174,8 @@ fun DeviceSettingsScreen(vm: FeederViewModel, ui: UiState, onBack: () -> Unit, m
 
         ScaleCard(vm, ui, enabled = local)
 
+        ServoCard(vm, enabled = local)
+
         SmartCard(Modifier.fillMaxWidth()) {
             Text("Screen and power", style = MaterialTheme.typography.titleMedium)
             PillField(draft.oledS, { draft.oledS = it.filter(Char::isDigit) }, "Screen turns off after (s)", number = true)
@@ -209,9 +211,6 @@ fun DeviceSettingsScreen(vm: FeederViewModel, ui: UiState, onBack: () -> Unit, m
 private fun WifiCard(vm: FeederViewModel, ui: UiState) {
     val scope = rememberCoroutineScope()
     val p = smartPalette()
-    var networks by remember { mutableStateOf<List<WifiNetwork>>(emptyList()) }
-    var scanning by remember { mutableStateOf(false) }
-    var scanError by remember { mutableStateOf<String?>(null) }
     var ssid by remember { mutableStateOf("") }
     val pass = rememberTextFieldState()
     var result by remember { mutableStateOf<ProvisionState?>(null) }
@@ -232,28 +231,7 @@ private fun WifiCard(vm: FeederViewModel, ui: UiState) {
             return@SmartCard
         }
         Caption("The feeder scans from where it stands. It needs a 2.4 GHz network; it tries the password first and keeps the old network if it fails.")
-        OutlinedButton(onClick = {
-            scope.launch {
-                scanning = true; scanError = null
-                try { networks = vm.scanWifi() } catch (e: Exception) { scanError = e.message ?: "scan failed" } finally { scanning = false }
-            }
-        }, enabled = !scanning && !busy) { Text(if (scanning) "Scanning…" else if (networks.isEmpty()) "Scan for networks" else "Scan again") }
-        scanError?.let { Banner(it, kind = PillKind.Bad) }
-        networks.forEach { n ->
-            val selected = n.ssid == ssid
-            Surface(
-                color = if (selected) p.mint else MaterialTheme.colorScheme.surface,
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier.fillMaxWidth().clickable { ssid = n.ssid },
-            ) {
-                Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(signalBars(n.rssi), style = MaterialTheme.typography.titleSmall, color = p.greenStrong)
-                    Text(n.ssid, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                    if (n.ssid == current) Pill("current")
-                    if (!n.secure) Pill("open", kind = PillKind.Warn)
-                }
-            }
-        }
+        WifiScanList(vm, selected = ssid, current = current, enabled = !busy) { ssid = it }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         PillField(ssid, { ssid = it.take(32) }, "Network name (or pick one above)")
         OutlinedSecureTextField(pass, label = { Text("Password") }, modifier = Modifier.fillMaxWidth())
@@ -281,7 +259,7 @@ private fun WifiCard(vm: FeederViewModel, ui: UiState) {
     }
 }
 
-private fun signalBars(rssi: Int) = when { rssi >= -55 -> "▂▄▆█"; rssi >= -67 -> "▂▄▆_"; rssi >= -78 -> "▂▄__"; else -> "▂___" }
+internal fun signalBars(rssi: Int) = when { rssi >= -55 -> "▂▄▆█"; rssi >= -67 -> "▂▄▆_"; rssi >= -78 -> "▂▄__"; else -> "▂___" }
 private fun signalWord(rssi: Int) = when { rssi >= -55 -> "strong"; rssi >= -67 -> "good"; rssi >= -78 -> "weak"; else -> "very weak" }
 
 // ------------------------------------------------------------------- scale ---
@@ -304,6 +282,22 @@ private fun ScaleCard(vm: FeederViewModel, ui: UiState, enabled: Boolean) {
         Button(onClick = { g?.let(vm::calibrate) }, enabled = enabled && g != null && g in 10.0..5000.0, modifier = Modifier.fillMaxWidth()) {
             Text("Calibrate")
         }
+    }
+}
+
+// ------------------------------------------------------------------- servo ---
+
+@Composable
+private fun ServoCard(vm: FeederViewModel, enabled: Boolean) {
+    SmartCard(Modifier.fillMaxWidth()) {
+        Text("Test the servo", style = MaterialTheme.typography.titleMedium)
+        Caption("Moves the gate with no food, to check the servo and its linkage. \"Open\" closes by itself after 3 seconds. The feeder refuses while a feed is running.")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { vm.servoTest("open") }, enabled = enabled) { Text("Open 3 s") }
+            OutlinedButton(onClick = { vm.servoTest("close") }, enabled = enabled) { Text("Close") }
+            OutlinedButton(onClick = { vm.servoTest("sweep") }, enabled = enabled) { Text("Sweep") }
+        }
+        if (!enabled) Caption("Only on the home network or Bluetooth, with you at the feeder.")
     }
 }
 
