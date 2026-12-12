@@ -16,12 +16,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/OWNER/petfeeder/backend/internal/api"
-	"github.com/OWNER/petfeeder/backend/internal/config"
-	"github.com/OWNER/petfeeder/backend/internal/hub"
-	"github.com/OWNER/petfeeder/backend/internal/notify"
-	"github.com/OWNER/petfeeder/backend/internal/store"
-	"github.com/OWNER/petfeeder/backend/internal/web"
+	"github.com/nardaiv/SmartFeed/backend/internal/api"
+	"github.com/nardaiv/SmartFeed/backend/internal/config"
+	"github.com/nardaiv/SmartFeed/backend/internal/hub"
+	"github.com/nardaiv/SmartFeed/backend/internal/notify"
+	"github.com/nardaiv/SmartFeed/backend/internal/store"
+	"github.com/nardaiv/SmartFeed/backend/internal/web"
 )
 
 func main() {

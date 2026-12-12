@@ -4,7 +4,7 @@
 # DNS: point an A/AAAA record for $DOMAIN at this machine; open ports 80 and 443.
 services:
   server:
-    image: ghcr.io/OWNER/petfeeder-server:latest   # or: build: { context: .., dockerfile: backend/Dockerfile }
+    image: ghcr.io/nardaiv/petfeeder-server:latest   # or: build: { context: .., dockerfile: backend/Dockerfile }
     restart: unless-stopped
     env_file: .env
     environment:

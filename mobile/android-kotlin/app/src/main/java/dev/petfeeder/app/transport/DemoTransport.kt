@@ -31,7 +31,7 @@ class DemoTransport : Transport {
     private var config = Config(
         name = "Demo feeder",
         schedule = listOf(ScheduleSlot(1, "07:00", 30.0), ScheduleSlot(2, "18:00", 30.0)),
-        ota = dev.petfeeder.app.model.OtaConfig(repo = "OWNER/REPO"),
+        ota = dev.petfeeder.app.model.OtaConfig(repo = "nardaiv/SmartFeed"),
     )
     private fun now() = System.currentTimeMillis() / 1000
 

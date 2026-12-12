@@ -6,7 +6,7 @@
 #   4. docker compose -f docker-compose.tunnel.yml up -d
 services:
   server:
-    image: ghcr.io/OWNER/petfeeder-server:latest
+    image: ghcr.io/nardaiv/petfeeder-server:latest
     restart: unless-stopped
     env_file: .env
     environment:

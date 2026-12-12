@@ -19,7 +19,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/OWNER/petfeeder/backend/internal/store"
+	"github.com/nardaiv/SmartFeed/backend/internal/store"
 )
 
 // fakeGoogle serves the OAuth token endpoint and FCM messages:send. Tokens "dead" get 404 (UNREGISTERED).

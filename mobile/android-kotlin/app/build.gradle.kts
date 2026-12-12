@@ -30,7 +30,7 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         // GitHub repo that publishes firmware releases (plan.md §6.7). Replace once the repo exists.
-        buildConfigField("String", "OTA_REPO", "\"OWNER/REPO\"")
+        buildConfigField("String", "OTA_REPO", "\"nardaiv/SmartFeed\"")
         // Default cloud instance (same placeholder as the firmware's DEFAULT_CLOUD_URL); users can type any self-hosted URL.
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientId\"")
         buildConfigField("String", "DEFAULT_CLOUD_URL", "\"https://cloud.petfeeder.example\"")

@@ -16,11 +16,11 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/OWNER/petfeeder/backend/internal/auth"
-	"github.com/OWNER/petfeeder/backend/internal/config"
-	"github.com/OWNER/petfeeder/backend/internal/hub"
-	"github.com/OWNER/petfeeder/backend/internal/notify"
-	"github.com/OWNER/petfeeder/backend/internal/store"
+	"github.com/nardaiv/SmartFeed/backend/internal/auth"
+	"github.com/nardaiv/SmartFeed/backend/internal/config"
+	"github.com/nardaiv/SmartFeed/backend/internal/hub"
+	"github.com/nardaiv/SmartFeed/backend/internal/notify"
+	"github.com/nardaiv/SmartFeed/backend/internal/store"
 )
 
 const (

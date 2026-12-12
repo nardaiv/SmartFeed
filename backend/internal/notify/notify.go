@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/OWNER/petfeeder/backend/internal/store"
+	"github.com/nardaiv/SmartFeed/backend/internal/store"
 )
 
 type Message struct {

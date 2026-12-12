@@ -1,4 +1,4 @@
-module github.com/OWNER/petfeeder/backend
+module github.com/nardaiv/SmartFeed/backend
 
 go 1.26.10
 

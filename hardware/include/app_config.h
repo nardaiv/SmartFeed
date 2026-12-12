@@ -41,8 +41,8 @@ constexpr const char* NTP_2       = "pool.ntp.org";
 constexpr const char* DEFAULT_TZ  = "WIB-7";   // POSIX TZ for UTC+7
 constexpr uint32_t    STA_CONNECT_TIMEOUT_MS = 20000;
 
-// OTA (GitHub Releases): change OWNER/REPO to your repository
-constexpr const char* DEFAULT_OTA_REPO = "OWNER/REPO";
+// OTA (GitHub Releases): change nardaiv/SmartFeed to your repository
+constexpr const char* DEFAULT_OTA_REPO = "nardaiv/SmartFeed";
 
 // Cloud (optional)
 constexpr const char* DEFAULT_CLOUD_URL = "https://cloud.petfeeder.example";

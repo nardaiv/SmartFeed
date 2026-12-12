@@ -15,7 +15,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 
-	"github.com/OWNER/petfeeder/backend/internal/auth"
+	"github.com/nardaiv/SmartFeed/backend/internal/auth"
 )
 
 const clientID = "web-client.apps.googleusercontent.com"
