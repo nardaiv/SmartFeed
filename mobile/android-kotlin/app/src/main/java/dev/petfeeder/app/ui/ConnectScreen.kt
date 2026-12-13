@@ -1,8 +1,10 @@
 package dev.petfeeder.app.ui
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.net.Uri
 import android.provider.Settings
 import android.os.Build
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ListItem
@@ -24,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -52,6 +56,12 @@ else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
 
 private const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
 
+/** The phone's Location switch (not the app permission). With it off, many phones return no Bluetooth scan results. */
+@Suppress("DEPRECATION")
+private fun isLocationOn(ctx: Context): Boolean =
+    if (Build.VERSION.SDK_INT >= 28) ctx.getSystemService(LocationManager::class.java)?.isLocationEnabled != false
+    else Settings.Secure.getInt(ctx.contentResolver, Settings.Secure.LOCATION_MODE, 0) != Settings.Secure.LOCATION_MODE_OFF
+
 @Composable
 fun ConnectScreen(vm: FeederViewModel, ui: UiState, modifier: Modifier) {
     val ctx = LocalContext.current
@@ -65,10 +75,25 @@ fun ConnectScreen(vm: FeederViewModel, ui: UiState, modifier: Modifier) {
     var lanDenied by remember { mutableStateOf(false) }
     if (cloud) CloudDialog(vm, ui) { cloud = false }
 
+    var askLocation by rememberSaveable { mutableStateOf(false) }
+    fun startScan() {
+        askLocation = false
+        scanning = true
+        scanRun++
+    }
+    // Coming back from the system's Location page: search straight away if it is on now.
+    val locationSettings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (isLocationOn(ctx)) startScan()
+    }
+
     // Search needs only the Bluetooth permissions; refusing notifications or the local network still lets BLE work.
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
-        scanning = blePermissions.all { granted[it] == true }
-        if (scanning) scanRun++
+        if (!blePermissions.all { granted[it] == true }) scanning = false
+        else if (isLocationOn(ctx)) startScan()
+        else {
+            scanning = false
+            askLocation = true   // say so now, instead of searching for nothing
+        }
         if (granted[LOCAL_NETWORK] != null) lanDenied = granted[LOCAL_NETWORK] == false
     }
     var pendingLan by rememberSaveable { mutableStateOf<String?>(null) }
@@ -86,6 +111,21 @@ fun ConnectScreen(vm: FeederViewModel, ui: UiState, modifier: Modifier) {
             vm.connectLan(url)
         }
     }
+    if (askLocation) {
+        AlertDialog(
+            onDismissRequest = { askLocation = false },
+            title = { Text("Turn on Location") },
+            text = {
+                Text("Your phone's Location is off. Many phones can't find Bluetooth devices without it. " +
+                    "SmartFeed does not read or store where you are.")
+            },
+            confirmButton = {
+                Button(onClick = { locationSettings.launch(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }) { Text("Turn on") }
+            },
+            dismissButton = { TextButton(onClick = { startScan() }) { Text("Search anyway") } },
+        )
+    }
+
     LaunchedEffect(scanning, scanRun) {
         if (!scanning) return@LaunchedEffect
         scanError = null
@@ -121,7 +161,7 @@ fun ConnectScreen(vm: FeederViewModel, ui: UiState, modifier: Modifier) {
         }
         scanError?.let { Banner(it, kind = PillKind.Warn) }
         if (scanning && scanError == null && scanWaited && found.isEmpty()) {
-            Banner("No feeder found yet. Check that the feeder is not in ECO mode (the OLED shows the mode), that Bluetooth is on, and that you are within a metre or two. If you paired it before, remove it from the phone's Bluetooth settings first. Then tap Search again.")
+            Banner("No feeder found yet. Check that the feeder is not in ECO mode (the OLED shows the mode), that Bluetooth and Location are on, and that you are within a metre or two. If you paired it before, remove it from the phone's Bluetooth settings first. Then tap Search again.")
         }
 
         LazyColumn(Modifier.weight(1f)) {
