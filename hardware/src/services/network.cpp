@@ -65,11 +65,22 @@ static void makeApCredentials() {
   strlcpy(s_apPass, pass.c_str(), sizeof s_apPass);
 }
 
+// smartfeed.local on whichever interfaces are up: the home network and our own AP (setup / fallback).
+// Started once; the mDNS service follows interfaces coming and going by itself.
+static void startMdns() {
+  static bool started = false;
+  if (started || !MDNS.begin(cfg::MDNS_NAME)) return;
+  started = true;
+  MDNS.addService("http", "tcp", 80);
+  MDNS.addService("smartfeed", "tcp", 80);  // the app discovers _smartfeed._tcp
+}
+
 static void startAp(bool captive) {
   WiFi.softAP(s_apSsid, s_apPass);
   s_apUp = true;
   if (captive) s_dns.start(53, "*", WiFi.softAPIP());  // every hostname -> us = captive portal
   log_i("AP %s up at %s", s_apSsid, WiFi.softAPIP().toString().c_str());
+  startMdns();
 }
 
 static void onWifiEvent(WiFiEvent_t event, WiFiEventInfo_t) {
@@ -81,9 +92,7 @@ static void onWifiEvent(WiFiEvent_t event, WiFiEventInfo_t) {
         strlcpy(s.ip, ip.c_str(), sizeof s.ip);
       });
       timekeeper::startNtp();
-      MDNS.begin(cfg::MDNS_NAME);
-      MDNS.addService("http", "tcp", 80);
-      MDNS.addService("smartfeed", "tcp", 80);  // the app discovers _smartfeed._tcp
+      startMdns();
       cloud::begin();
       break;
     }
