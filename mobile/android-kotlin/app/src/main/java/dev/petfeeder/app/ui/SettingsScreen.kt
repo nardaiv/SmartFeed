@@ -39,8 +39,9 @@ fun SettingsScreen(vm: FeederViewModel, ui: UiState, modifier: Modifier) {
             Text(ui.config?.name?.ifBlank { null } ?: "Feeder", style = MaterialTheme.typography.titleMedium)
             ui.info?.let { Caption("${it.deviceId} · firmware ${it.fw} · web ${it.www} · ${it.model}") }
             Button(onClick = { device = true }, modifier = Modifier.fillMaxWidth()) { Text("Feeder settings") }
-            Caption("Wi-Fi, name and time zone, feeding, food container, scale, screen and power, updates, PIN, restart and reset.")
+            Caption("Wi-Fi, name and time zone, feeding, food container, scale, screen and power, update source, PIN, restart and reset.")
         }
+        UpdateCard(vm, ui)
         SmartCard(Modifier.fillMaxWidth()) {
             Text("This app", style = MaterialTheme.typography.titleMedium)
             OutlinedButton(onClick = { cloud = true }, modifier = Modifier.fillMaxWidth()) { Text("Cloud account and remote alerts") }

@@ -3,6 +3,10 @@ package dev.petfeeder.app.ui
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import android.net.Uri
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import kotlinx.coroutines.withTimeoutOrNull
 import dev.petfeeder.app.discovery.LocalNameDns
 import kotlinx.serialization.json.JsonObject
 import dev.petfeeder.app.model.WifiNetwork
@@ -74,8 +78,20 @@ data class HistoryState(
     val approximate: Boolean = false,  // some records were stamped while the clock was unsynced
 )
 
-/** BLE OTA progress (Phase 12). */
-data class OtaUi(val phase: String, val pct: Int = 0, val error: String? = null) {
+enum class OtaVia { WIFI, BLE, FILE }
+
+/**
+ * Progress of one firmware update, shown full screen (UpdateUi.kt). Phases: "start", "www", "download", "write"
+ * (feeder over Wi-Fi), "fetch", "send-www", "send" (phone over Bluetooth), "upload" (file), "restart", "done".
+ */
+data class OtaUi(
+    val via: OtaVia,
+    val phase: String,
+    val from: String,
+    val to: String? = null,
+    val pct: Int? = null,
+    val error: String? = null,
+) {
     val running get() = error == null && phase != "done"
 }
 
@@ -103,7 +119,11 @@ data class UiState(
     val events: List<FeederEvent> = emptyList(),
     val history: HistoryState = HistoryState(),
     val needPin: Boolean = false,
+    /** The latest release, when it is newer than the feeder's firmware. */
     val release: GhRelease? = null,
+    val latest: GhRelease? = null,
+    val checking: Boolean = false,
+    val checkError: String? = null,
     val ota: OtaUi? = null,
     val message: String? = null,
 )
@@ -130,6 +150,7 @@ class FeederViewModel(app: Application) : AndroidViewModel(app) {
     private var transport: Transport? = null
     private var liveJob: Job? = null
     private var bleWatchJob: Job? = null
+    private var otaJob: Job? = null
 
     private fun say(msg: String?) = _ui.update { it.copy(message = msg) }
     fun clearMessage() = say(null)
@@ -273,13 +294,16 @@ class FeederViewModel(app: Application) : AndroidViewModel(app) {
                 when (live) {
                     is Live.StatusUpdate -> _ui.update { it.copy(status = live.status, statusAt = SystemClock.elapsedRealtime()) }
                     is Live.Event -> {
+                        if (live.event.type == "ota_failed") {
+                            failUpdate("The feeder couldn't download or verify the update. It keeps its current firmware.")
+                        }
                         _ui.update { it.copy(events = (listOf(live.event) + it.events).take(50)) }
                         // Instant local notifications while connected (BLE or LAN), no server involved.
                         Notifications.forEvent(live.event)?.let { (ch, text) ->
                             Notifications.show(getApplication(), live.event.ts.toInt(), ch, text)
                         }
                     }
-                    is Live.Ota -> say("Update: ${live.phase} ${live.pct ?: ""}%")
+                    is Live.Ota -> onFeederProgress(live.phase, live.pct)
                 }
             }
         }
@@ -315,6 +339,8 @@ class FeederViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun disconnect() {
+        otaJob?.cancel()
+        otaJob = null
         bleWatchJob?.cancel()
         bleWatchJob = null
         liveJob?.cancel()
@@ -467,16 +493,90 @@ class FeederViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- updates ----
 
-    private fun checkUpdate(info: Info) = launchSafe {
-        val repo = info.otaRepo.ifBlank { BuildConfig.OTA_REPO }
-        val rel = releases.latest(repo)
-        _ui.update { it.copy(release = rel?.takeIf { r -> GitHubReleases.updateAvailable(info.fw, r) }) }
+    fun checkForUpdates() {
+        _ui.value.info?.let { checkUpdate(it, force = true) }
     }
 
-    /** Wi-Fi OTA: the feeder downloads the release itself. BLE OTA (the phone streams it) is Phase 12. */
+    private fun checkUpdate(info: Info, force: Boolean = false) = viewModelScope.launch {
+        val repo = info.otaRepo.ifBlank { BuildConfig.OTA_REPO }
+        _ui.update { it.copy(checking = true, checkError = null) }
+        try {
+            val rel = releases.latest(repo, force)
+            _ui.update {
+                it.copy(latest = rel, release = rel?.takeIf { r -> GitHubReleases.updateAvailable(info.fw, r) })
+            }
+        } catch (e: Exception) {
+            _ui.update { it.copy(checkError = e.message ?: e.toString()) }
+        } finally {
+            _ui.update { it.copy(checking = false) }
+        }
+    }
+
+    private fun setOta(change: (OtaUi) -> OtaUi) = _ui.update { s -> s.copy(ota = s.ota?.let(change)) }
+
+    private fun failUpdate(reason: String) {
+        if (_ui.value.ota?.running != true) return
+        otaJob?.cancel()
+        setOta { it.copy(error = reason) }
+    }
+
+    /** "ota" frames from the feeder (also when the update was started from the web page). */
+    private fun onFeederProgress(phase: String, pct: Int?) {
+        if (phase !in setOf("www", "download", "write", "reboot")) return
+        val shown = if (phase == "reboot") "restart" else phase
+        val current = _ui.value.ota
+        if (current == null) {
+            val from = _ui.value.info?.fw ?: return
+            _ui.update { it.copy(ota = OtaUi(OtaVia.WIFI, shown, from, it.release?.version, pct)) }
+            awaitRestart()
+        } else if (current.running && current.via == OtaVia.WIFI) {
+            setOta { it.copy(phase = shown, pct = pct.takeIf { phase == "write" }) }
+        }
+    }
+
+    /** Asks the feeder for its version until the new firmware answers. */
+    private fun awaitRestart() {
+        otaJob?.cancel()
+        otaJob = viewModelScope.launch {
+            val start = SystemClock.elapsedRealtime()
+            var restartingSince: Long? = null
+            while (true) {
+                delay(2000)
+                val ota = _ui.value.ota?.takeIf { it.running } ?: return@launch
+                val now = SystemClock.elapsedRealtime()
+                if (ota.phase == "restart" && restartingSince == null) restartingSince = now
+                val info = withTimeoutOrNull(5000) { runCatching { transport?.info() }.getOrNull() }
+                val waited = restartingSince?.let { now - it } ?: 0
+                val updated = info != null && info.fw != ota.from
+                // A file from the user's phone may carry the same version number as the running firmware.
+                val sameVersionFile = info != null && ota.via == OtaVia.FILE && waited > 20_000
+                if (info != null && (updated || sameVersionFile)) {
+                    _ui.update { it.copy(info = info, release = null, ota = it.ota?.copy(phase = "done", to = info.fw)) }
+                    checkUpdate(info)
+                    refresh()
+                    return@launch
+                }
+                if (info != null && waited > 40_000) return@launch failUpdate("The feeder is still on ${info.fw}. It kept its old firmware.")
+                if (now - start > 6 * 60_000) return@launch failUpdate("The feeder didn't come back. Check its power and Wi-Fi, then reconnect.")
+            }
+        }
+    }
+
+    /** Wi-Fi OTA: the feeder downloads the release itself. */
     fun startWifiUpdate() = launchSafe {
-        transport?.command("ota_start", buildJsonObject { put("target", "both") })
-        say("Update started; the feeder reboots when done")
+        val t = transport ?: return@launchSafe
+        val from = _ui.value.info?.fw ?: return@launchSafe
+        _ui.update { it.copy(ota = OtaUi(OtaVia.WIFI, "start", from, it.release?.version)) }
+        try {
+            t.command("ota_start", buildJsonObject { put("target", "both") })
+        } catch (e: AuthRequiredException) {
+            dismissOta()   // the PIN dialog comes first; the user presses Install again
+            throw e
+        } catch (e: Exception) {
+            failUpdate(e.message ?: e.toString())
+            return@launchSafe
+        }
+        awaitRestart()
     }
 
     /**
@@ -487,13 +587,13 @@ class FeederViewModel(app: Application) : AndroidViewModel(app) {
         val t = transport as? BleTransport ?: return@launchSafe say("Connect over Bluetooth to update this way")
         val rel = _ui.value.release ?: return@launchSafe
         val info = _ui.value.info ?: return@launchSafe
-        fun set(o: OtaUi) {
-            _ui.update { it.copy(ota = o) }
-            if (o.phase.startsWith("send")) OtaService.progress.value = o.pct
+        _ui.update { it.copy(ota = OtaUi(OtaVia.BLE, "fetch", info.fw, rel.version)) }
+        fun set(phase: String, pct: Int? = null) {
+            setOta { it.copy(phase = phase, pct = pct) }
+            if (phase.startsWith("send")) OtaService.progress.value = pct ?: 0
         }
         try {
             OtaService.start(getApplication())
-            set(OtaUi("download"))
             val dl = FirmwareDownloader(LanTransport.defaultClient)
             val manifest = releases.manifest(rel)
             dl.checkCompatible(manifest, info.fw, info.model)
@@ -501,22 +601,61 @@ class FeederViewModel(app: Application) : AndroidViewModel(app) {
             val www = manifest.www
             if (www != null && compareSemver(info.www, manifest.version) < 0) {
                 val page = dl.download(www)
-                set(OtaUi("send-www"))
-                BleOta(t.otaLink(), page, "www", manifest.version, www.sig).run { done, total -> set(OtaUi("send-www", (done * 100L / total).toInt())) }
+                set("send-www", 0)
+                BleOta(t.otaLink(), page, "www", manifest.version, www.sig).run { done, total -> set("send-www", (done * 100L / total).toInt()) }
             }
             val image = dl.download(manifest.firmware)
-            set(OtaUi("send"))
-            BleOta(t.otaLink(), image, sig = manifest.firmware.sig).run { done, total -> set(OtaUi("send", (done * 100L / total).toInt())) }
-            set(OtaUi("done", 100))
-            say("Firmware sent; the feeder checks it and restarts")
+            set("send", 0)
+            BleOta(t.otaLink(), image, sig = manifest.firmware.sig).run { done, total -> set("send", (done * 100L / total).toInt()) }
+            set("restart")
+            awaitRestart()
         } catch (e: Exception) {
-            set(OtaUi("failed", error = e.message ?: e.toString()))
+            setOta { it.copy(error = e.message ?: e.toString()) }
         } finally {
             OtaService.stop()
         }
     }
 
+    /** Manual upload (LAN only): firmware.bin and firmware.bin.sig picked from the phone's storage. */
+    fun uploadFirmware(image: Uri, signature: Uri) = launchSafe {
+        val lan = transport as? LanTransport ?: return@launchSafe say("Connect over Wi-Fi to upload a file")
+        val from = _ui.value.info?.fw ?: return@launchSafe
+        _ui.update { it.copy(ota = OtaUi(OtaVia.FILE, "upload", from)) }
+        try {
+            val (bytes, sig) = withContext(Dispatchers.IO) {
+                val resolver = getApplication<Application>().contentResolver
+                fun read(uri: Uri, max: Int): ByteArray = resolver.openInputStream(uri)?.use { input ->
+                    val data = input.readNBytesCompat(max + 1)
+                    require(data.size <= max) { "That file is too large. Pick firmware.bin and firmware.bin.sig." }
+                    data
+                } ?: throw IllegalArgumentException("Couldn't open the file")
+                read(image, 4 * 1024 * 1024) to read(signature, 1024).decodeToString().trim()
+            }
+            lan.uploadFirmware(bytes, sig)
+        } catch (e: AuthRequiredException) {
+            dismissOta()
+            throw e
+        } catch (e: Exception) {
+            setOta { it.copy(error = e.message ?: e.toString()) }
+            return@launchSafe
+        }
+        setOta { it.copy(phase = "restart") }
+        awaitRestart()
+    }
+
     fun dismissOta() = _ui.update { it.copy(ota = null) }
 
     override fun onCleared() = disconnect()
+}
+
+/** InputStream.readNBytes needs API 33. */
+private fun InputStream.readNBytesCompat(max: Int): ByteArray {
+    val out = ByteArrayOutputStream()
+    val buf = ByteArray(16 * 1024)
+    while (out.size() < max) {
+        val n = read(buf, 0, minOf(buf.size, max - out.size()))
+        if (n < 0) break
+        out.write(buf, 0, n)
+    }
+    return out.toByteArray()
 }
