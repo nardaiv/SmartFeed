@@ -9,6 +9,8 @@
 //   5. start radios only in SETUP / NORMAL / SAFE: Wi-Fi + web + BLE (+ cloud once paired)
 #include <Arduino.h>
 #include <Wire.h>
+#include <esp_heap_caps.h>
+#include <mbedtls/platform.h>
 
 #include "app_config.h"
 #include "core/app_state.h"
@@ -26,7 +28,14 @@
 #include "services/storage.h"
 #include "services/timekeeper.h"
 
+// The core is built to keep TLS buffers in internal RAM, which is too scarce next to Wi-Fi and BLE: HTTPS then
+// fails with mbedtls -0x7F00 (out of memory) and no update can be checked or downloaded. Use PSRAM first.
+static void* tlsCalloc(size_t n, size_t size) {
+  return heap_caps_calloc_prefer(n, size, 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+}
+
 void setup() {
+  mbedtls_platform_set_calloc_free(tlsCalloc, heap_caps_free);  // before anything opens a TLS connection
   Serial.begin(115200);
   wdt::recordBoot();
   app::begin();
