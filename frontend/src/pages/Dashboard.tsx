@@ -2,7 +2,7 @@
 import { useState } from "react";
 import type { Transport } from "../lib/transport";
 import type { useFeeder } from "../lib/useFeeder";
-import { LiveSensors } from "../components/LiveSensors";
+import { FreshBadge, LiveSensors } from "../components/LiveSensors";
 
 export function Dashboard({ transport, live }: { transport: Transport; live: ReturnType<typeof useFeeder> }) {
   const [grams, setGrams] = useState(20);
@@ -29,7 +29,8 @@ export function Dashboard({ transport, live }: { transport: Transport; live: Ret
   return (
     <>
       <section className="card grid2 stats">
-        <Stat label="Bowl" value={`${s.bowl_g.toFixed(0)} g`} />
+        <div className="stats-head"><FreshBadge updatedAt={live.updatedAt} /></div>
+        <Stat label="Bowl" value={`${s.bowl_g.toFixed(1)} g`} />
         <Stat label="Hopper" value={`${s.hopper_pct}%`} warn={s.hopper_pct < 15} />
         <Stat label="Feeder" value={s.feeder} warn={s.feeder === "fault"} />
         <Stat label="Next meal" value={next ? `${next.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · ${s.next_feed!.grams} g` : "—"} />

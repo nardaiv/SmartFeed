@@ -24,8 +24,8 @@ static Config s_config;
 
 void configToJson(const Config& c, JsonObject o) {
   o["v"] = 1;
-  o["name"] = c.name;
-  o["tz"] = c.tz;
+  o["name"] = String(c.name);   // copies: callers pass a temporary Config (see core/json_codec.cpp)
+  o["tz"] = String(c.tz);
   JsonArray sch = o["schedule"].to<JsonArray>();
   for (uint8_t i = 0; i < c.scheduleCount; i++) {
     const ScheduleSlot& s = c.schedule[i];
@@ -56,11 +56,11 @@ void configToJson(const Config& c, JsonObject o) {
   pw["ble_in_normal"] = c.bleInNormal;
   pw["battery"] = c.batteryPresent;
   JsonObject ota = o["ota"].to<JsonObject>();
-  ota["repo"] = c.otaRepo;
+  ota["repo"] = String(c.otaRepo);
   ota["auto_check"] = c.otaAutoCheck;
   JsonObject cl = o["cloud"].to<JsonObject>();
   cl["enabled"] = c.cloudEnabled;
-  cl["url"] = c.cloudUrl;
+  cl["url"] = String(c.cloudUrl);
 }
 
 bool configFromJson(JsonVariantConst in, Config& c, String& err) {

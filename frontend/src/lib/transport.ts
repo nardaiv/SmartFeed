@@ -47,23 +47,52 @@ function parseNdjson<T>(text: string): T[] {
   return text.split("\n").filter(Boolean).map((l) => JSON.parse(l) as T);
 }
 
+export interface SocketOptions {
+  staleMs?: number;      // replace a socket that has been silent this long (only for a sender with a steady beat)
+  maxDelayMs?: number;   // longest wait between reconnect attempts
+}
+
 /** Reconnecting WebSocket with exponential backoff. */
-function liveSocket(url: string, onFrame: FrameHandler, onOpen?: (ws: WebSocket) => void): () => void {
+export function liveSocket(url: string, onFrame: FrameHandler, onOpen?: (ws: WebSocket) => void,
+                           { staleMs, maxDelayMs = 30000 }: SocketOptions = {}): () => void {
   let ws: WebSocket | null = null;
-  let closed = false;
+  let retry: ReturnType<typeof setTimeout> | undefined;
   let delay = 1000;
+  let heard = Date.now();   // last sign of life: a connection attempt or a message
   const connect = () => {
+    retry = undefined;
+    heard = Date.now();
     ws = new WebSocket(url);
     ws.onopen = () => { delay = 1000; onOpen?.(ws!); };
-    ws.onmessage = (m) => { try { onFrame(JSON.parse(m.data)); } catch { /* ignore */ } };
+    ws.onmessage = (m) => { heard = Date.now(); try { onFrame(JSON.parse(m.data)); } catch { /* ignore */ } };
     ws.onclose = () => {
-      if (closed) return;
-      setTimeout(connect, delay);
-      delay = Math.min(delay * 2, 30000);
+      retry = setTimeout(connect, delay);
+      delay = Math.min(delay * 2, maxDelayMs);
     };
   };
+  const drop = () => {
+    clearTimeout(retry);
+    if (!ws) return;
+    ws.onopen = ws.onmessage = ws.onclose = null;   // a dead socket may report "closed" much later, or never
+    ws.close();
+  };
+  const restart = () => { drop(); connect(); };
+  // A link can die without the browser noticing: no close event, just silence.
+  const watchdog = staleMs
+    ? setInterval(() => { if (retry === undefined && Date.now() - heard > staleMs) restart(); }, 1000)
+    : undefined;
+  // Coming back to the tab: don't sit out the retry delay (browsers also slow timers in hidden tabs).
+  const onVisible = () => {
+    if (document.visibilityState !== "visible") return;
+    if (retry !== undefined || (staleMs && Date.now() - heard > 3000)) restart();
+  };
+  if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisible);
   connect();
-  return () => { closed = true; ws?.close(); };
+  return () => {
+    clearInterval(watchdog);
+    if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisible);
+    drop();
+  };
 }
 
 export class LocalTransport implements Transport {
@@ -98,7 +127,7 @@ export class LocalTransport implements Transport {
     return liveSocket(`${proto}://${host}/ws`, h, (ws) => {
       const t = getToken();
       if (t) ws.send(JSON.stringify({ t: "auth", d: { token: t } }));
-    });
+    }, { staleMs: 8000, maxDelayMs: 5000 });   // the feeder sends status every second
   }
 }
 

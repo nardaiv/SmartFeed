@@ -19,13 +19,18 @@ export function freshness(ageS: number): { label: string; state: "live" | "slow"
   return { label, state: ageS <= 20 ? "slow" : "stale" };
 }
 
-export function LiveSensors({ status: s, updatedAt }: { status: Status; updatedAt: number | null }) {
+/** Green "Live" dot, or how old the readings are. Ticks by itself so it ages even when nothing arrives. */
+export function FreshBadge({ updatedAt }: { updatedAt: number | null }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, []);
   const fresh = freshness(updatedAt ? Math.max(0, Math.round((now - updatedAt) / 1000)) : 999);
+  return <span className={`fresh ${fresh.state}`}><i aria-hidden="true" />{fresh.label}</span>;
+}
+
+export function LiveSensors({ status: s, updatedAt }: { status: Status; updatedAt: number | null }) {
   const bat = batteryText(s);
   const feeding = FEEDING.includes(s.feeder) && (s.feed_target_g ?? 0) > 0;
   const target = s.feed_target_g ?? 0;
@@ -35,7 +40,7 @@ export function LiveSensors({ status: s, updatedAt }: { status: Status; updatedA
     <section className="card sensors" aria-label="Live sensors">
       <div className="sensors-head">
         <h2>Live sensors</h2>
-        <span className={`fresh ${fresh.state}`}><i aria-hidden="true" />{fresh.label}</span>
+        <FreshBadge updatedAt={updatedAt} />
       </div>
       {feeding && (
         <div className="pour">

@@ -10,6 +10,9 @@
 
 namespace codec {
 
+// Text taken from a Status or Config must be copied into the document (hence String(...)): ArduinoJson only keeps a
+// pointer to a `const char[N]`, and those structs are usually temporaries that are gone before it is serialized.
+
 static String deviceId() {
   uint8_t mac[6];
   WiFi.macAddress(mac);
@@ -30,8 +33,8 @@ void info(JsonObject o) {
   o["time_synced"] = s.timeSynced;
   JsonObject cloud = o["cloud"].to<JsonObject>();
   cloud["enabled"] = c.cloudEnabled;
-  cloud["url"] = c.cloudUrl;
-  o["ota_repo"] = c.otaRepo;
+  cloud["url"] = String(c.cloudUrl);
+  o["ota_repo"] = String(c.otaRepo);
   o["pin_set"] = localauth::pinSet();
   if (WiFi.status() == WL_CONNECTED) o["wifi_ssid"] = WiFi.SSID();  // home network the feeder is on
 }
@@ -58,7 +61,7 @@ void status(JsonObject o, const Status& s) {
   o["rssi"] = s.rssi;
   o["ble"] = app::toString(s.ble);
   o["cloud"] = app::toString(s.cloud);
-  o["ip"] = s.ip;
+  o["ip"] = String(s.ip);
   o["uptime_s"] = static_cast<uint32_t>(esp_timer_get_time() / 1000000);
 }
 

@@ -84,6 +84,7 @@ dd { margin: 0; }
 /* ---- Live sensors card ---- */
 .sensors-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .sensors-head h2 { margin: 0; }
+.stats > .stats-head { grid-column: 1 / -1; display: flex; justify-content: flex-end; }
 .fresh { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
 .fresh i { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
 .fresh.live { color: var(--accent-strong); }
