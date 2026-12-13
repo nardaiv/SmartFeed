@@ -15,6 +15,11 @@ import dev.petfeeder.app.model.WifiNetwork
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flow
@@ -103,6 +108,22 @@ class LanTransport(
         post("/api/auth/pin", buildJsonObject { put("pin", pin) }.toString())
         token = null
         if (pin.isNotEmpty()) auth(pin)
+    }
+
+    /** POST /api/ota/upload: the signature goes first so the feeder has it when the image ends (plan.md §15 R5). */
+    suspend fun uploadFirmware(image: ByteArray, signature: String) = withContext(Dispatchers.IO) {
+        val body = MultipartBody.Builder().setType(MultipartBody.FORM)
+            .addFormDataPart("sig", signature)
+            .addFormDataPart("firmware", "firmware.bin", image.toRequestBody("application/octet-stream".toMediaType()))
+            .build()
+        val request = Request.Builder().url(baseUrl.trimEnd('/') + "/api/ota/upload").post(body)
+            .apply { token?.let { header("Authorization", "Bearer $it") } }.build()
+        // The feeder writes flash while it receives, so allow far longer than for normal requests.
+        client.newBuilder().writeTimeout(3, TimeUnit.MINUTES).readTimeout(3, TimeUnit.MINUTES).build()
+            .newCall(request).execute().use { res ->
+                if (res.code == 401) throw AuthRequiredException()
+                if (!res.isSuccessful) throw IOException("The feeder refused the file: ${res.body.string().take(200)}")
+            }
     }
 
     override fun provisionWifi(ssid: String, pass: String): Flow<ProvisionState> = flow {

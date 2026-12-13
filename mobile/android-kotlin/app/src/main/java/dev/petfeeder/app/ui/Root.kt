@@ -7,6 +7,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -50,7 +52,13 @@ fun PetFeederRoot(vm: FeederViewModel) {
                 Tab.entries.forEach { t ->
                     NavigationBarItem(
                         selected = tab == t, onClick = { tab = t },
-                        icon = { Icon(painterResource(t.icon), contentDescription = null) }, label = { Text(t.label) },
+                        icon = {
+                            // A dot on Settings while a newer firmware is waiting there.
+                            BadgedBox(badge = { if (t == Tab.Settings && ui.release != null) Badge() }) {
+                                Icon(painterResource(t.icon), contentDescription = if (t == Tab.Settings && ui.release != null) "Update available" else null)
+                            }
+                        },
+                        label = { Text(t.label) },
                     )
                 }
             }
@@ -79,5 +87,6 @@ fun PetFeederRoot(vm: FeederViewModel) {
         }
       }
     }
+    ui.ota?.let { UpdateProgress(it, onClose = vm::dismissOta) }
     if (ui.needPin) PinDialog(onSubmit = vm::submitPin, onDismiss = vm::dismissPin)
 }

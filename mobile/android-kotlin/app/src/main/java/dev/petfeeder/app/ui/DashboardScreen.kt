@@ -16,19 +16,15 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import dev.petfeeder.app.model.FeederEvent
-import dev.petfeeder.app.transport.Transport
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import java.time.Instant
@@ -54,39 +50,6 @@ fun DashboardScreen(vm: FeederViewModel, ui: UiState, modifier: Modifier) {
             val mode = s?.mode ?: ui.info?.mode ?: "?"
             Pill(mode.uppercase(), kind = when (mode) { "setup" -> PillKind.Setup; "eco" -> PillKind.Info; "safe" -> PillKind.Bad; else -> PillKind.Ok })
             if (s?.timeSynced == false) Pill("clock not synced", kind = PillKind.Warn)
-        }
-
-        val ota = ui.ota
-        // Keep the phone awake while it streams firmware (Android may pause BLE for a sleeping app).
-        val view = LocalView.current
-        DisposableEffect(ota?.running == true) {
-            view.keepScreenOn = ota?.running == true
-            onDispose { view.keepScreenOn = false }
-        }
-        if (ota != null) {
-            SmartCard(Modifier.fillMaxWidth()) {
-                Text(when (ota.phase) {
-                    "download" -> "Downloading and checking the firmware…"
-                    "send-www" -> "Sending the web page over Bluetooth: ${ota.pct} %"
-                    "send" -> "Sending firmware over Bluetooth: ${ota.pct} %  (keep the app open)"
-                    "done" -> "Sent. The feeder verifies it and restarts; it keeps the old firmware if anything is wrong."
-                    else -> "Update failed: ${ota.error}. The feeder keeps its current firmware; try again to resume."
-                })
-                if (ota.phase.startsWith("send")) LinearProgressIndicator(
-                    progress = { ota.pct / 100f }, color = p.green, trackColor = MaterialTheme.colorScheme.outlineVariant,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (!ota.running) TextButton(onClick = vm::dismissOta) { Text("OK") }
-            }
-        } else if (ui.release != null) {
-            SmartCard(Modifier.fillMaxWidth()) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Pill("NEW", kind = PillKind.Info)
-                    Text("Update ${ui.release.version} (you have ${ui.info?.fw})", style = MaterialTheme.typography.titleSmall)
-                }
-                if (ui.transportKind == Transport.Kind.BLE) OutlinedButton(onClick = vm::startBleUpdate) { Text("Update over Bluetooth") }
-                else OutlinedButton(onClick = vm::startWifiUpdate) { Text("Update over Wi-Fi") }
-            }
         }
 
         // Bowl and hopper side by side: the two numbers that matter most.
